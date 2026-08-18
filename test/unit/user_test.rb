@@ -904,6 +904,49 @@ class UserTest < ActiveSupport::TestCase
     assert_equal user, User.find_by_api_key(token.value)
   end
 
+  test "#find_by_api_key should return the user for an active personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    assert_equal user, User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should return nil for an expired personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+    token.update_column(:expires_on, Date.yesterday)
+
+    assert_nil User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should return nil for a locked user's personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+    user.lock!
+
+    assert_nil User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should not accept a personal access token digest as key" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    assert_nil User.find_by_api_key(token.value)
+  end
+
+  test "#pat_tokens should return only personal access tokens" do
+    user = User.generate!
+    pat = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                        :expires_on => 1.month.from_now.to_date)
+    Token.create!(:user => user, :action => 'api')
+
+    assert_equal [pat.id], user.reload.pat_tokens.ids
+  end
+
   def test_default_admin_account_changed_should_return_false_if_account_was_not_changed
     user = User.find_by_login("admin")
     user.password = "admin"

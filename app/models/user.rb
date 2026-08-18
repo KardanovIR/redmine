@@ -100,6 +100,7 @@ class User < Principal
   has_one :preference, :dependent => :destroy, :class_name => 'UserPreference'
   has_one :atom_token, lambda {where "#{table.name}.action='feeds'"}, :class_name => 'Token'
   has_one :api_token, lambda {where "#{table.name}.action='api'"}, :class_name => 'Token'
+  has_many :pat_tokens, lambda {where "#{table.name}.action='pat'"}, :class_name => 'Token'
   has_many :email_addresses, :dependent => :delete_all
   has_many :reactions, dependent: :delete_all
   belongs_to :auth_source
@@ -550,8 +551,11 @@ class User < Principal
     Token.find_active_user('feeds', key)
   end
 
+  # Returns the user who owns the given API key: either the legacy api
+  # token or a personal access token, legacy first so existing
+  # integrations keep their single-lookup path
   def self.find_by_api_key(key)
-    Token.find_active_user('api', key)
+    Token.find_active_user('api', key) || Token.find_active_user('pat', key)
   end
 
   # Makes find_by_mail case-insensitive

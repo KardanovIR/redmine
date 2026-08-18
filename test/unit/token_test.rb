@@ -137,4 +137,120 @@ class TokenTest < ActiveSupport::TestCase
     token = Token.create!(:user_id => 999, :action => 'api', :created_on => 2.days.ago)
     assert_nil Token.find_token('api', token.value, 1)
   end
+
+  def test_create_pat_should_store_digest_and_expose_plain_value_once
+    token = generate_pat
+    assert_equal 40, token.plain_value.length
+    assert_equal 64, token.value.length
+    assert_equal Token.hash_value(token.plain_value), token.value
+    assert_nil Token.find(token.id).plain_value
+  end
+
+  def test_create_pat_should_require_name_and_expires_on
+    token = Token.new(:user_id => 1, :action => 'pat')
+    assert !token.save
+    assert token.errors[:name].any?
+    assert token.errors[:expires_on].any?
+  end
+
+  def test_create_pat_should_reject_name_longer_than_255
+    token = Token.new(:user_id => 1, :action => 'pat', :name => 'x' * 256,
+                      :expires_on => 1.month.from_now.to_date)
+    assert !token.save
+    assert token.errors[:name].any?
+  end
+
+  def test_create_pat_should_reject_current_or_past_expires_on
+    [Date.current, Date.yesterday].each do |date|
+      token = Token.new(:user_id => 1, :action => 'pat', :name => 'Test', :expires_on => date)
+      assert !token.save
+      assert token.errors[:expires_on].any?
+    end
+  end
+
+  def test_create_pat_should_validate_value_uniqueness
+    token = generate_pat
+    duplicate = Token.new(:user_id => 1, :action => 'pat', :name => 'Other',
+                          :expires_on => 1.month.from_now.to_date, :value => token.value)
+    assert !duplicate.save
+    assert duplicate.errors[:value].any?
+  end
+
+  def test_create_pat_should_not_delete_previous_pats
+    user = User.find(1)
+    assert_difference 'Token.count', 11 do
+      11.times {|i| generate_pat(:user => user, :name => "Token #{i}")}
+    end
+  end
+
+  def test_find_token_should_find_pat_by_plain_value
+    token = generate_pat
+    assert_equal token, Token.find_token('pat', token.plain_value)
+  end
+
+  def test_find_token_should_not_find_pat_by_stored_digest
+    token = generate_pat
+    assert_nil Token.find_token('pat', token.value)
+  end
+
+  def test_pat_should_be_valid_through_its_expiration_date
+    token = generate_pat
+    token.update_column(:expires_on, Date.current)
+    assert !token.reload.expired?
+    assert_equal token, Token.find_active_token('pat', token.plain_value)
+
+    token.update_column(:expires_on, Date.yesterday)
+    assert token.reload.expired?
+    assert_nil Token.find_active_token('pat', token.plain_value)
+  end
+
+  def test_find_active_token_should_return_the_token
+    token = generate_pat
+    assert_equal token, Token.find_active_token('pat', token.plain_value)
+  end
+
+  def test_find_active_token_should_return_nil_and_not_record_usage_for_locked_user
+    token = generate_pat
+    token.update_column(:updated_on, 10.minutes.ago)
+    last_used = token.reload.updated_on
+    User.find(1).lock!
+
+    assert_nil Token.find_active_token('pat', token.plain_value)
+    assert_equal last_used, token.reload.updated_on
+  end
+
+  def test_find_active_token_should_record_usage_at_most_once_per_minute
+    token = generate_pat
+    token.update_column(:updated_on, 10.minutes.ago)
+
+    Token.find_active_token('pat', token.plain_value)
+    first_usage = token.reload.updated_on
+    assert first_usage > 1.minute.ago
+
+    Token.find_active_token('pat', token.plain_value)
+    assert_equal first_usage, token.reload.updated_on
+  end
+
+  def test_destroy_expired_should_destroy_pats_past_their_expiration_date
+    Token.delete_all
+    valid_pat = generate_pat(:user_id => 1)
+    current_pat = generate_pat(:user_id => 2)
+    current_pat.update_column(:expires_on, Date.current)
+    expired_pat = generate_pat(:user_id => 3)
+    expired_pat.update_column(:expires_on, Date.yesterday)
+
+    assert_difference 'Token.count', -1 do
+      assert_equal 1, Token.destroy_expired
+    end
+    assert Token.exists?(valid_pat.id)
+    assert Token.exists?(current_pat.id)
+    assert !Token.exists?(expired_pat.id)
+  end
+
+  private
+
+  def generate_pat(attributes={})
+    Token.create!({:user_id => 1, :action => 'pat', :name => 'Test',
+                   :expires_on => 1.month.from_now.to_date}.merge(attributes))
+  end
 end
