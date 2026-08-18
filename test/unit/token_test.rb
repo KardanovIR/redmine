@@ -231,6 +231,14 @@ class TokenTest < ActiveSupport::TestCase
     assert_equal first_usage, token.reload.updated_on
   end
 
+  def test_find_active_token_should_record_the_first_use_within_the_first_minute
+    token = generate_pat
+    assert_equal token.created_on, token.updated_on
+
+    Token.find_active_token('pat', token.plain_value)
+    assert token.reload.updated_on > token.created_on
+  end
+
   def test_destroy_expired_should_destroy_pats_past_their_expiration_date
     Token.delete_all
     valid_pat = generate_pat(:user_id => 1)

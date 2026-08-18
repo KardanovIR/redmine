@@ -185,6 +185,37 @@ class SudoModeTest < Redmine::IntegrationTest
     assert_redirected_to '/roles'
   end
 
+  def test_create_api_token
+    log_user 'jsmith', 'jsmith'
+    expire_sudo_mode!
+    get '/my/api_tokens'
+    assert_response :success
+
+    expires_on = 1.month.from_now.to_date.to_s
+    post('/my/api_tokens', :params => {:token => {:name => 'CI server', :expires_on => expires_on}})
+    assert_response :success
+    assert_select 'h2', 'Confirm your password to continue'
+    assert_select 'form[action="/my/api_tokens"]'
+    assert_select 'input[type=hidden][name=?][value=?]', 'token[name]', 'CI server'
+    assert_select 'input[type=hidden][name=?][value=?]', 'token[expires_on]', expires_on
+
+    # the create proceeds after password confirmation and shows the
+    # one-time plaintext
+    assert_difference 'Token.count', 1 do
+      post(
+        '/my/api_tokens',
+        :params => {
+          :token => {:name => 'CI server', :expires_on => expires_on},
+          :sudo_password => 'jsmith'
+        }
+      )
+    end
+    assert_response :success
+    token = Token.order(:id => :desc).first
+    assert_equal 'pat', token.action
+    assert_select '.box pre', :text => /\A[0-9a-f]{40}\z/
+  end
+
   def test_update_email_address
     log_user 'jsmith', 'jsmith'
     expire_sudo_mode!

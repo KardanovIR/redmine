@@ -33,6 +33,9 @@ class RoutingMyTest < Redmine::RoutingTest
 
     should_route 'GET /my/api_key' => 'my#show_api_key'
     should_route 'POST /my/api_key' => 'my#reset_api_key'
+    should_route 'GET /my/api_tokens' => 'api_tokens#index'
+    should_route 'POST /my/api_tokens' => 'api_tokens#create'
+    should_route 'DELETE /my/api_tokens/1' => 'api_tokens#destroy', :id => '1'
     should_route 'POST /my/atom_key' => 'my#reset_atom_key'
 
     should_route 'GET /my/password' => 'my#password'

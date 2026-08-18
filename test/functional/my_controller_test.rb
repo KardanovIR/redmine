@@ -832,4 +832,12 @@ class MyControllerTest < Redmine::ControllerTest
     assert_match /reset/, flash[:notice]
     assert_redirected_to '/my/account'
   end
+
+  def test_my_account_should_link_to_api_tokens_when_rest_api_is_enabled
+    with_settings :rest_api_enabled => '1' do
+      get :account
+    end
+    assert_response :success
+    assert_select 'a[href=?]', '/my/api_tokens'
+  end
 end
