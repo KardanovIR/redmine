@@ -1,23 +1,62 @@
 # Personal Access Tokens for the Redmine REST API
 
 Implementation of the required core of [Redmine #43881](https://www.redmine.org/issues/43881)
-("Strengthen API authentication"), built on the `6.1.2` tag. Planning artifacts:
-`PAT_REQUIREMENTS.md` (ticket + maintainer-feedback analysis), `PAT_PLAN.md`
-(per-feature plan with the review-driven binding decisions).
+("Strengthen API authentication"), built on the `6.1.2` tag, plus the scoped-tokens
+optional pillar. Planning artifacts: `PAT_REQUIREMENTS.md` (ticket +
+maintainer-feedback analysis), `PAT_PLAN.md` (per-feature plan with the
+review-driven binding decisions), `codex-review.md` (independent review of the plan).
+
+## Disclaimer
+
+I don't have much experience with Ruby, so this slice was built AI-first:
+Claude Code (Anthropic) did the analysis, planning, and implementation, and I
+deliberately compensated for my limited Ruby depth by routing the plan and
+**every commit's diff** through an independent code review by OpenAI Codex
+before it was allowed to land. Codex's findings — six required corrections to
+the plan, a non-HTML format bypass, a first-use recording bug, a MySQL
+timestamp-precision issue, a search scope-disclosure gap, scope loss on
+validation errors, and an admin-scope labelling error — were each fixed and
+pinned with tests. The unedited session logs are part of this repository (see
+"AI workflow artifacts" below).
+
+## Changelog
+
+All changes live on `feature/personal-access-tokens` on top of tag `6.1.2`:
+
+- `feat(auth)` — PAT data model: hashed (SHA-256) storage in the existing
+  Token registry, mandatory future-dated expiration, throttled last-used
+  tracking, two migrations, no fixture changes.
+- `feat(auth)` — authentication integration: PATs accepted everywhere the
+  legacy key is (header, `key=` parameter, HTTP Basic username), with the
+  full end-to-end test matrix (expired/revoked/digest 401s, 2FA behavior,
+  switch-user).
+- `feat(ui)` — My account management page: create with one-time plaintext
+  (`Cache-Control: no-store`), list with created/expires/last-used, revoke;
+  login + sudo + HTML-only guards.
+- `fix(auth)` — first token use stays distinguishable on second-precision
+  databases (MySQL).
+- `docs` — this README.
+- `feat(auth)` — scoped tokens: per-token permission scopes enforced through
+  the existing OAuth scope mechanism, admin scope semantics, and search
+  content-type filtering (closes the same gap for scoped OAuth tokens).
+- `feat(ui)` — per-section toggles on the scope form; wildcard-accept fix.
+- `docs` — planning artifacts, Codex reviews, and unedited AI session logs.
 
 ## What's done
 
-Users can create multiple named API tokens with mandatory expiration dates, see
-when each was created, expires, and was last used, and revoke each one
-individually — from **My account → Personal access tokens**. Tokens
-authenticate REST API requests everywhere the classic API key does. The legacy
-API key keeps working unchanged.
+Users can create multiple named API tokens with mandatory expiration dates and
+optional permission scopes, see when each was created, expires, and was last
+used, and revoke each one individually — from **My account → Personal access
+tokens**. Tokens authenticate REST API requests everywhere the classic API key
+does. The legacy API key keeps working unchanged.
 
 - Commit 1 — `feat(auth)`: data model (Token registry extension, hashed
   storage, expiration, last-used tracking, migrations).
 - Commit 2 — `feat(auth)`: authentication path integration + the end-to-end
   test matrix.
 - Commit 3 — `feat(ui)`: management UI (list / create / revoke).
+- Commit 4 — `fix(auth)`: first-use tracking on second-precision databases.
+- Commit 6 — `feat(auth)`: scoped tokens (optional pillar #2 of the ticket).
 
 ## How it works
 
@@ -52,8 +91,21 @@ API key keeps working unchanged.
   format — API-format requests bypass CSRF and sudo by design elsewhere in
   Redmine, and a non-HTML create would persist a token whose plaintext was
   never delivered.
+- **Scopes** (optional pillar): a token may carry a set of permission names —
+  the same set Doorkeeper registers as OAuth scopes. On authentication the
+  scope flows into the existing `oauth_scope` enforcement (`allowed_to?`,
+  `admin?`), with public permissions always granted, mirroring Doorkeeper's
+  `default_scopes`. Unscoped tokens keep the user's full access (backward
+  compatible; deny-by-default would break the "PAT as drop-in key
+  replacement" story). Admin abilities and `X-Redmine-Switch-User` require
+  the explicit `admin` scope. Because the cross-type search queries build
+  visibility SQL without consulting `oauth_scope`, search additionally
+  filters its content types by scope — this closes the same disclosure gap
+  for scoped Doorkeeper OAuth tokens. Side effect worth knowing: a scoped
+  token makes `authorized_by_oauth?` true, which also hides the legacy
+  api_key in the users API and is exactly the intended containment.
 
-## Deliberate decisions and their trade-offs
+## Trade-offs (deliberate decisions)
 
 - **Hashed values break `Token`'s plaintext convention** for the one new
   action only. Legacy actions are untouched; the `pat` action cannot show the
@@ -74,9 +126,6 @@ API key keeps working unchanged.
 
 ## Deferred (and why)
 
-- **Scopes** — the ticket proposes reusing the OAuth2 scope mechanism;
-  Redmine's `oauth_scope` plumbing makes this the cheapest next pillar.
-  Deferred to keep the slice reviewable.
 - **Per-user/role creation gating** (asked for in the ticket thread) — a
   global admin toggle is trivial, but genuine per-role policy needs design
   (Redmine role permissions are project-membership-scoped).
@@ -126,14 +175,25 @@ curl -H "X-Redmine-API-Key: <token>" http://localhost:3000/users/current.json
 ```
 
 Verification state on this branch: full suite green at every commit
-(5522 runs, 0 failures, 0 errors, 35 environment-dependent skips), RuboCop
-clean on all touched files, and each commit's diff reviewed by a second
-AI agent (Codex) before merge — its two findings on the UI slice (non-HTML
-format bypass, first-use recording) are fixed and pinned by tests.
+(5542 runs, 0 failures, 0 errors, 35 environment-dependent skips at the
+tip), RuboCop clean on all touched files, and each commit's diff reviewed
+by a second AI agent (Codex) before merge — its findings (non-HTML format
+bypass, first-use recording, MySQL timestamp precision, the search scope
+gap, scope loss on validation errors, admin-scope labelling) are all
+fixed and pinned by tests.
 
-## Process artifacts
+## AI workflow artifacts
 
-Built AI-first with Claude Code (Anthropic), with OpenAI Codex as an
-independent reviewer of the plan and of every commit's diff. The unedited
-session logs and the commit history are part of the submission, per the
-challenge brief.
+Built AI-first with Claude Code (Anthropic, model Claude Fable 5), with OpenAI
+Codex as an independent reviewer of the plan and of every commit's diff, per
+the workflow: Claude prepares a feature → full regression suite + RuboCop →
+Codex reviews the diff → findings fixed and pinned with tests → human approval
+→ commit. Unedited logs, as required by the brief:
+
+- `claude-code-session-log.jsonl` (repo root) — the raw, unedited Claude Code
+  session transcript (analysis, planning, implementation, all prompts and
+  responses). Exported at submission time, so the very last wrap-up commits
+  may extend past its final entries; the commit history covers the remainder.
+- `ai-logs/codex-review-*.txt` — the raw Codex CLI transcripts for each
+  pre-commit review.
+- `codex-review.md` (repo root) — Codex's initial review of the plan.
