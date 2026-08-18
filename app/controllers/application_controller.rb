@@ -129,7 +129,7 @@ class ApplicationController < ActionController::Base
     end
     if user.nil? && Setting.rest_api_enabled? && accept_api_auth?
       if (key = api_key_from_request)
-        # Use API key
+        # Use API key or personal access token
         user = User.find_by_api_key(key)
       elsif access_token = Doorkeeper.authenticate(request)
         # Oauth
@@ -140,7 +140,8 @@ class ApplicationController < ActionController::Base
           doorkeeper_render_error
         end
       elsif /\ABasic /i.match?(request.authorization.to_s)
-        # HTTP Basic, either username/password or API key/random
+        # HTTP Basic, either username/password or an API key or personal
+        # access token as username with a random password
         authenticate_with_http_basic do |username, password|
           user = User.try_to_login(username, password)
           # Don't allow using username/password when two-factor auth is active

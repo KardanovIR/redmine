@@ -45,6 +45,35 @@ class Redmine::ApiTest::SearchTest < Redmine::ApiTest::Base
     assert_select 'result', 0
   end
 
+  test "GET /search.json should not return content outside a scoped token's scope" do
+    Issue.generate!(:subject => 'searchapi scoped')
+    token = Token.create!(:user => User.find(1), :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['log_time'])
+
+    get '/search.json', :params => {:q => 'searchapi', :all_words => '', :scope => 'all'},
+        :headers => {'X-Redmine-API-Key' => token.plain_value}
+
+    assert_response :success
+    json = ActiveSupport::JSON.decode(response.body)
+    assert_equal [], json['results']
+    assert_not_include 'searchapi', response.body
+  end
+
+  test "GET /search.json should return content within a scoped token's scope" do
+    Issue.generate!(:subject => 'searchapi scoped')
+    token = Token.create!(:user => User.find(1), :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['view_issues'])
+
+    get '/search.json', :params => {:q => 'searchapi', :all_words => '', :scope => 'all'},
+        :headers => {'X-Redmine-API-Key' => token.plain_value}
+
+    assert_response :success
+    json = ActiveSupport::JSON.decode(response.body)
+    assert json['results'].any? {|r| r['title'].include?('searchapi')}
+  end
+
   test "GET /search.xml with query strings should return results" do
     issue = Issue.generate!(:subject => 'searchapi')
 

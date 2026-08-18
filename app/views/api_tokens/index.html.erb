@@ -1,0 +1,66 @@
+<h2><%= l(:label_api_token_plural) %></h2>
+
+<% if @created_token %>
+<div class="box">
+  <p><strong><%= l(:text_api_token_shown_once) %></strong></p>
+  <pre class="autoscroll"><%= @created_token.plain_value %></pre>
+</div>
+<% end %>
+
+<% if @pat_tokens.present? %>
+<table class="list api-tokens">
+  <thead>
+    <tr>
+      <th><%= l(:field_name) %></th>
+      <th><%= l(:label_token_scope) %></th>
+      <th><%= l(:field_created_on) %></th>
+      <th><%= l(:field_expires_on) %></th>
+      <th><%= l(:label_token_last_used_on) %></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @pat_tokens.each do |token| %>
+    <tr>
+      <td class="name"><%= token.name %></td>
+      <td class="scope">
+        <% if token.scope_list.include?(:admin) %>
+        <%= l(:label_token_admin_access) %>
+        <% elsif token.scoped? %>
+        <%= l(:label_token_scoped, :count => token.scope_list.size) %>
+        <% else %>
+        <%= l(:label_token_full_access) %>
+        <% end %>
+      </td>
+      <td><%= format_date(token.created_on) %></td>
+      <td>
+        <%= format_date(token.expires_on) %>
+        <% if token.expired? %>
+        <span class="badge badge-status-locked"><%= l(:label_token_expired) %></span>
+        <% end %>
+      </td>
+      <td>
+        <% if token.updated_on > token.created_on %>
+        <%= format_time(token.updated_on) %>
+        <% else %>
+        <%= l(:label_token_never_used) %>
+        <% end %>
+      </td>
+      <td class="buttons"><%= delete_link my_api_token_path(token), {}, l(:button_revoke) %></td>
+    </tr>
+    <% end %>
+  </tbody>
+</table>
+<% end %>
+
+<div class="box tabular">
+<%= labelled_form_for @token, :url => my_api_tokens_path do |f| %>
+  <%= error_messages_for @token %>
+  <p><%= f.text_field :name, :size => 40, :required => true %></p>
+  <p><%= f.text_field :expires_on, :size => 10, :required => true %><%= calendar_for('token_expires_on') %></p>
+  <%= render :partial => 'scopes' %>
+  <p><%= submit_tag l(:button_create) %></p>
+<% end %>
+</div>
+
+<p><%= link_to l(:button_back), :controller => 'my', :action => 'account' %></p>

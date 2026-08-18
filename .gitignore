@@ -9,6 +9,7 @@
 /config/additional_environment.rb
 /config/configuration.yml
 /config/database.yml
+/docker-compose.yml
 /config/email.yml
 /config/secrets.yml
 /config/initializers/session_store.rb

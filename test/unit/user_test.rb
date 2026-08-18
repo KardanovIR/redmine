@@ -904,6 +904,90 @@ class UserTest < ActiveSupport::TestCase
     assert_equal user, User.find_by_api_key(token.value)
   end
 
+  test "#find_by_api_key should return the user for an active personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    assert_equal user, User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should return nil for an expired personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+    token.update_column(:expires_on, Date.yesterday)
+
+    assert_nil User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should return nil for a locked user's personal access token" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+    user.lock!
+
+    assert_nil User.find_by_api_key(token.plain_value)
+  end
+
+  test "#find_by_api_key should not accept a personal access token digest as key" do
+    user = User.generate!
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    assert_nil User.find_by_api_key(token.value)
+  end
+
+  test "#find_by_api_key should restrict permissions to a scoped personal access token's scope" do
+    user = User.find(2)
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['view_issues'])
+
+    found = User.find_by_api_key(token.plain_value)
+    assert_equal user, found
+    assert found.authorized_by_oauth?
+    project = Project.find(1)
+    assert found.allowed_to?(:view_issues, project)
+    assert !found.allowed_to?(:log_time, project)
+    # public permissions stay granted under a narrow scope
+    assert found.allowed_to?(:view_project, project)
+  end
+
+  test "#find_by_api_key should not restrict permissions for an unscoped personal access token" do
+    user = User.find(2)
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    found = User.find_by_api_key(token.plain_value)
+    assert_equal user, found
+    assert !found.authorized_by_oauth?
+  end
+
+  test "#find_by_api_key should not grant admin to a scoped token without the admin scope" do
+    admin = User.find(1)
+    token = Token.create!(:user => admin, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['view_issues'])
+
+    found = User.find_by_api_key(token.plain_value)
+    assert !found.admin?
+
+    admin_token = Token.create!(:user => admin, :action => 'pat', :name => 'Admin',
+                                :expires_on => 1.month.from_now.to_date,
+                                :scopes => ['admin'])
+    assert User.find_by_api_key(admin_token.plain_value).admin?
+  end
+
+  test "#pat_tokens should return only personal access tokens" do
+    user = User.generate!
+    pat = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                        :expires_on => 1.month.from_now.to_date)
+    Token.create!(:user => user, :action => 'api')
+
+    assert_equal [pat.id], user.reload.pat_tokens.ids
+  end
+
   def test_default_admin_account_changed_should_return_false_if_account_was_not_changed
     user = User.find_by_login("admin")
     user.password = "admin"

@@ -179,6 +179,8 @@ en:
   notice_email_error: "An error occurred while sending mail (%{value})"
   notice_feeds_access_key_reseted: Your Atom access key was reset.
   notice_api_access_key_reseted: Your API access key was reset.
+  notice_api_token_created: Your new personal access token has been created.
+  notice_api_token_revoked: The personal access token was revoked.
   notice_failed_to_save_issues: "Failed to save %{count} issue(s) on %{total} selected: %{ids}."
   notice_failed_to_save_time_entries: "Failed to save %{count} time entrie(s) on %{total} selected: %{ids}."
   notice_failed_to_save_members: "Failed to save member(s): %{errors}."
@@ -295,6 +297,8 @@ en:
   field_downloads: Downloads
   field_author: Author
   field_created_on: Created
+  field_expires_on: Expires
+  field_scopes: Scope
   field_updated_on: Updated
   field_closed_on: Closed
   field_field_format: Format
@@ -1030,6 +1034,16 @@ en:
   label_api_access_key: API access key
   label_missing_api_access_key: Missing an API access key
   label_api_access_key_created_on: "API access key created %{value} ago"
+  label_api_token: Personal access token
+  label_api_token_plural: Personal access tokens
+  label_api_token_manage: "Manage personal access tokens (%{count})"
+  label_token_last_used_on: Last used
+  label_token_never_used: Never used
+  label_token_expired: Expired
+  label_token_scope: Scope
+  label_token_full_access: Full access
+  label_token_admin_access: Full administrative access
+  label_token_scoped: "Limited (%{count})"
   label_profile: Profile
   label_subtask: Subtask
   label_subtask_plural: Subtasks
@@ -1187,6 +1201,7 @@ en:
   button_expand_all: Expand all
   button_delete: Delete
   button_create: Create
+  button_revoke: Revoke
   button_create_and_continue: Create and add another
   button_test: Test
   button_edit: Edit
@@ -1276,6 +1291,8 @@ en:
   text_users_bulk_destroy_head: 'You are about to delete the following users and remove all references to them. This cannot be undone. Often, locking users instead of deleting them is the better solution.'
   text_users_bulk_destroy_confirm: 'To confirm, please enter "%{yes}" below.'
   text_workflow_edit: Select a role and a tracker to edit the workflow
+  text_api_token_shown_once: Copy this token now. It will not be shown again.
+  text_token_scope_info: If no permission is selected, the token grants the user's full access. Otherwise, API requests authenticated with this token are limited to the selected permissions.
   text_are_you_sure: Are you sure?
   text_journal_changed: "%{label} changed from %{old} to %{new}"
   text_journal_changed_no_detail: "%{label} updated"
