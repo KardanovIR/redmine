@@ -298,6 +298,7 @@ en:
   field_author: Author
   field_created_on: Created
   field_expires_on: Expires
+  field_scopes: Scope
   field_updated_on: Updated
   field_closed_on: Closed
   field_field_format: Format
@@ -1039,6 +1040,10 @@ en:
   label_token_last_used_on: Last used
   label_token_never_used: Never used
   label_token_expired: Expired
+  label_token_scope: Scope
+  label_token_full_access: Full access
+  label_token_admin_access: Full administrative access
+  label_token_scoped: "Limited (%{count})"
   label_profile: Profile
   label_subtask: Subtask
   label_subtask_plural: Subtasks
@@ -1287,6 +1292,7 @@ en:
   text_users_bulk_destroy_confirm: 'To confirm, please enter "%{yes}" below.'
   text_workflow_edit: Select a role and a tracker to edit the workflow
   text_api_token_shown_once: Copy this token now. It will not be shown again.
+  text_token_scope_info: If no permission is selected, the token grants the user's full access. Otherwise, API requests authenticated with this token are limited to the selected permissions.
   text_are_you_sure: Are you sure?
   text_journal_changed: "%{label} changed from %{old} to %{new}"
   text_journal_changed_no_detail: "%{label} updated"

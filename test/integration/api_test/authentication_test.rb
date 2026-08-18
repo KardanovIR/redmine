@@ -233,10 +233,50 @@ class Redmine::ApiTest::AuthenticationTest < Redmine::ApiTest::Base
     assert_select 'h2', :text => "#{su.initials} #{su.name}"
   end
 
+  def test_api_should_allow_in_scope_requests_with_a_scoped_personal_access_token
+    token = generate_pat(User.find(2), :scopes => ['view_issues'])
+    get '/issues.json', :headers => {'X-Redmine-API-Key' => token.plain_value}
+    assert_response :ok
+  end
+
+  def test_api_should_deny_out_of_scope_requests_with_a_scoped_personal_access_token
+    token = generate_pat(User.find(2), :scopes => ['view_issues'])
+    get '/time_entries.json', :headers => {'X-Redmine-API-Key' => token.plain_value}
+    assert_response :forbidden
+  end
+
+  def test_api_should_allow_public_permission_requests_under_a_narrow_scope
+    token = generate_pat(User.find(2), :scopes => ['view_issues'])
+    get '/projects.json', :headers => {'X-Redmine-API-Key' => token.plain_value}
+    assert_response :ok
+  end
+
+  def test_api_should_deny_admin_requests_with_a_scoped_token_without_admin_scope
+    token = generate_pat(User.find(1), :scopes => ['view_issues'])
+    get '/users.json', :headers => {'X-Redmine-API-Key' => token.plain_value}
+    assert_response :forbidden
+  end
+
+  def test_api_should_allow_admin_requests_with_an_admin_scoped_token
+    token = generate_pat(User.find(1), :scopes => ['admin'])
+    get '/users.json', :headers => {'X-Redmine-API-Key' => token.plain_value}
+    assert_response :ok
+  end
+
+  def test_api_should_ignore_switch_user_header_for_scoped_admin_token_without_admin_scope
+    admin = User.find(1)
+    token = generate_pat(admin, :scopes => ['view_issues'])
+    su = User.find(4)
+
+    get '/users/current', :headers => {'X-Redmine-API-Key' => token.plain_value, 'X-Redmine-Switch-User' => su.login}
+    assert_response :success
+    assert_select 'h2', :text => "#{admin.initials} #{admin.name}"
+  end
+
   private
 
-  def generate_pat(user)
-    Token.create!(:user => user, :action => 'pat', :name => 'Test',
-                  :expires_on => 1.month.from_now.to_date)
+  def generate_pat(user, attributes={})
+    Token.create!({:user => user, :action => 'pat', :name => 'Test',
+                   :expires_on => 1.month.from_now.to_date}.merge(attributes))
   end
 end

@@ -36,7 +36,8 @@ class ApiTokensController < ApplicationController
     token_params = params[:token] || {}
     token = Token.new(:user => User.current, :action => 'pat',
                       :name => token_params[:name],
-                      :expires_on => token_params[:expires_on])
+                      :expires_on => token_params[:expires_on],
+                      :scopes => token_params[:scopes] || [])
     if token.save
       @created_token = token
       flash.now[:notice] = l(:notice_api_token_created)

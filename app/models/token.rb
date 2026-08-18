@@ -23,6 +23,7 @@ class Token < ApplicationRecord
   validates_presence_of :name, :expires_on, :if => lambda {|token| token.action == 'pat'}
   validates_length_of :name, :maximum => 255
   validate :validate_expires_on_in_future, :on => :create
+  validate :validate_scopes, :on => :create
 
   before_create :delete_previous_tokens, :generate_new_token
 
@@ -78,6 +79,23 @@ class Token < ApplicationRecord
 
   def hashed?
     Token.hashed_action?(action)
+  end
+
+  # Accepts scope names as an array (checkbox params) or a
+  # space-separated string, stored space-separated like Doorkeeper does
+  def scopes=(arg)
+    arg = arg.reject(&:blank?).join(' ') if arg.is_a?(Array)
+    super
+  end
+
+  # Scope names as symbols; empty for an unscoped token
+  def scope_list
+    scopes.to_s.split.map(&:to_sym)
+  end
+
+  # An unscoped token carries the full permissions of its user
+  def scoped?
+    scope_list.any?
   end
 
   # Records that the token was used, at most once per minute so that a
@@ -196,6 +214,17 @@ class Token < ApplicationRecord
   def validate_expires_on_in_future
     if action == 'pat' && expires_on.present? && expires_on <= Date.current
       errors.add :expires_on, :invalid
+    end
+  end
+
+  # Scope names must come from the configured permissions, the same set
+  # Doorkeeper registers as OAuth scopes
+  def validate_scopes
+    return unless action == 'pat' && scopes.present?
+
+    valid_names = Redmine::AccessControl.permissions.map {|p| p.name.to_s} << 'admin'
+    if (scope_list.map(&:to_s) - valid_names).any?
+      errors.add :scopes, :invalid
     end
   end
 

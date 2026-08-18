@@ -553,9 +553,22 @@ class User < Principal
 
   # Returns the user who owns the given API key: either the legacy api
   # token or a personal access token, legacy first so existing
-  # integrations keep their single-lookup path
+  # integrations keep their single-lookup path. A scoped personal access
+  # token restricts the user's permissions through the OAuth scope
+  # mechanism; public permissions stay granted like Doorkeeper's
+  # default_scopes, since scope filtering applies to them as well
   def self.find_by_api_key(key)
-    Token.find_active_user('api', key) || Token.find_active_user('pat', key)
+    user = Token.find_active_user('api', key)
+    return user if user
+
+    token = Token.find_active_token('pat', key)
+    if token
+      user = token.user
+      if token.scoped?
+        user.oauth_scope = token.scope_list | Redmine::AccessControl.public_permissions.map(&:name)
+      end
+      user
+    end
   end
 
   # Makes find_by_mail case-insensitive

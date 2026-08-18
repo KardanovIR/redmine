@@ -12,6 +12,7 @@
   <thead>
     <tr>
       <th><%= l(:field_name) %></th>
+      <th><%= l(:label_token_scope) %></th>
       <th><%= l(:field_created_on) %></th>
       <th><%= l(:field_expires_on) %></th>
       <th><%= l(:label_token_last_used_on) %></th>
@@ -22,6 +23,15 @@
     <% @pat_tokens.each do |token| %>
     <tr>
       <td class="name"><%= token.name %></td>
+      <td class="scope">
+        <% if token.scope_list.include?(:admin) %>
+        <%= l(:label_token_admin_access) %>
+        <% elsif token.scoped? %>
+        <%= l(:label_token_scoped, :count => token.scope_list.size) %>
+        <% else %>
+        <%= l(:label_token_full_access) %>
+        <% end %>
+      </td>
       <td><%= format_date(token.created_on) %></td>
       <td>
         <%= format_date(token.expires_on) %>
@@ -48,6 +58,7 @@
   <%= error_messages_for @token %>
   <p><%= f.text_field :name, :size => 40, :required => true %></p>
   <p><%= f.text_field :expires_on, :size => 10, :required => true %><%= calendar_for('token_expires_on') %></p>
+  <%= render :partial => 'scopes' %>
   <p><%= submit_tag l(:button_create) %></p>
 <% end %>
 </div>

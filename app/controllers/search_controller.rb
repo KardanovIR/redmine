@@ -64,6 +64,16 @@ class SearchController < ApplicationController
       # only show what the user is allowed to view
       @object_types = @object_types.select {|o| User.current.allowed_to?(:"view_#{o}", projects_to_search)}
     end
+    if User.current.authorized_by_oauth?
+      # The per-type search visibility queries do not apply the OAuth
+      # scope, so a scoped token (OAuth or personal access token) must
+      # not query content types outside its scope at all
+      @object_types =
+        @object_types.select do |o|
+          permission = o == 'projects' ? :view_project : :"view_#{o}"
+          User.current.allowed_to?(permission, nil, :global => true)
+        end
+    end
 
     @scope = @object_types.select {|t| params[t].present?}
     @scope = @object_types if @scope.empty?

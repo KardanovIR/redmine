@@ -133,6 +133,65 @@ class ApiTokensControllerTest < Redmine::ControllerTest
     end
   end
 
+  def test_create_with_scopes_should_persist_them
+    assert_difference 'Token.count', 1 do
+      post :create, :params => {
+        :token => {:name => 'CI server', :expires_on => 1.month.from_now.to_date.to_s,
+                   :scopes => ['view_issues', 'log_time']}
+      }
+    end
+    assert_response :success
+    assert_equal 'view_issues log_time', Token.order(:id => :desc).first.scopes
+  end
+
+  def test_create_with_unknown_scope_should_show_validation_error
+    assert_no_difference 'Token.count' do
+      post :create, :params => {
+        :token => {:name => 'CI server', :expires_on => 1.month.from_now.to_date.to_s,
+                   :scopes => ['bogus_scope']}
+      }
+    end
+    assert_response :success
+    assert_select_error /Scope is invalid/
+  end
+
+  def test_index_should_show_scope_summary
+    generate_pat(2, 'Unscoped')
+    Token.create!(:user_id => 2, :action => 'pat', :name => 'Scoped',
+                  :expires_on => 1.month.from_now.to_date,
+                  :scopes => ['view_issues', 'log_time'])
+
+    get :index
+    assert_response :success
+    assert_select 'td.scope', :text => 'Full access'
+    assert_select 'td.scope', :text => 'Limited (2)'
+  end
+
+  def test_index_should_show_admin_scope_as_full_administrative_access
+    Token.create!(:user_id => 2, :action => 'pat', :name => 'Admin scoped',
+                  :expires_on => 1.month.from_now.to_date,
+                  :scopes => ['admin', 'view_issues'])
+
+    get :index
+    assert_response :success
+    assert_select 'td.scope', :text => 'Full administrative access'
+  end
+
+  def test_create_failure_should_preserve_selected_scopes
+    assert_no_difference 'Token.count' do
+      post :create, :params => {
+        :token => {:name => '', :expires_on => 1.month.from_now.to_date.to_s,
+                   :scopes => ['view_issues', 'admin']}
+      }
+    end
+    assert_response :success
+    assert_select 'input#token_scopes_view_issues[checked=checked]'
+    assert_select 'input#token_scopes_admin[checked=checked]'
+    assert_select 'input#token_scopes_log_time' do
+      assert_select '[checked=checked]', false
+    end
+  end
+
   def test_destroy_should_revoke_own_token
     token = generate_pat(2, 'My integration')
 

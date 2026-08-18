@@ -239,6 +239,32 @@ class TokenTest < ActiveSupport::TestCase
     assert token.reload.updated_on > token.created_on
   end
 
+  def test_pat_scopes_writer_should_normalize_arrays
+    token = generate_pat(:scopes => ['view_issues', '', 'admin'])
+    assert_equal 'view_issues admin', token.scopes
+    assert_equal [:view_issues, :admin], token.scope_list
+    assert token.scoped?
+  end
+
+  def test_pat_without_scopes_should_be_unscoped
+    token = generate_pat
+    assert !token.scoped?
+    assert_equal [], token.scope_list
+  end
+
+  def test_create_pat_should_reject_unknown_scope_names
+    token = Token.new(:user_id => 1, :action => 'pat', :name => 'Test',
+                      :expires_on => 1.month.from_now.to_date,
+                      :scopes => ['view_issues', 'bogus_scope'])
+    assert !token.save
+    assert token.errors[:scopes].any?
+  end
+
+  def test_create_pat_should_accept_admin_and_permission_scope_names
+    token = generate_pat(:scopes => ['admin', 'view_issues', 'log_time'])
+    assert_equal [:admin, :view_issues, :log_time], token.scope_list
+  end
+
   def test_destroy_expired_should_destroy_pats_past_their_expiration_date
     Token.delete_all
     valid_pat = generate_pat(:user_id => 1)

@@ -938,6 +938,47 @@ class UserTest < ActiveSupport::TestCase
     assert_nil User.find_by_api_key(token.value)
   end
 
+  test "#find_by_api_key should restrict permissions to a scoped personal access token's scope" do
+    user = User.find(2)
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['view_issues'])
+
+    found = User.find_by_api_key(token.plain_value)
+    assert_equal user, found
+    assert found.authorized_by_oauth?
+    project = Project.find(1)
+    assert found.allowed_to?(:view_issues, project)
+    assert !found.allowed_to?(:log_time, project)
+    # public permissions stay granted under a narrow scope
+    assert found.allowed_to?(:view_project, project)
+  end
+
+  test "#find_by_api_key should not restrict permissions for an unscoped personal access token" do
+    user = User.find(2)
+    token = Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date)
+
+    found = User.find_by_api_key(token.plain_value)
+    assert_equal user, found
+    assert !found.authorized_by_oauth?
+  end
+
+  test "#find_by_api_key should not grant admin to a scoped token without the admin scope" do
+    admin = User.find(1)
+    token = Token.create!(:user => admin, :action => 'pat', :name => 'Test',
+                          :expires_on => 1.month.from_now.to_date,
+                          :scopes => ['view_issues'])
+
+    found = User.find_by_api_key(token.plain_value)
+    assert !found.admin?
+
+    admin_token = Token.create!(:user => admin, :action => 'pat', :name => 'Admin',
+                                :expires_on => 1.month.from_now.to_date,
+                                :scopes => ['admin'])
+    assert User.find_by_api_key(admin_token.plain_value).admin?
+  end
+
   test "#pat_tokens should return only personal access tokens" do
     user = User.generate!
     pat = Token.create!(:user => user, :action => 'pat', :name => 'Test',

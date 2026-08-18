@@ -192,12 +192,18 @@ class SudoModeTest < Redmine::IntegrationTest
     assert_response :success
 
     expires_on = 1.month.from_now.to_date.to_s
-    post('/my/api_tokens', :params => {:token => {:name => 'CI server', :expires_on => expires_on}})
+    post(
+      '/my/api_tokens',
+      :params => {
+        :token => {:name => 'CI server', :expires_on => expires_on, :scopes => ['view_issues']}
+      }
+    )
     assert_response :success
     assert_select 'h2', 'Confirm your password to continue'
     assert_select 'form[action="/my/api_tokens"]'
     assert_select 'input[type=hidden][name=?][value=?]', 'token[name]', 'CI server'
     assert_select 'input[type=hidden][name=?][value=?]', 'token[expires_on]', expires_on
+    assert_select 'input[type=hidden][name=?][value=?]', 'token[scopes][]', 'view_issues'
 
     # the create proceeds after password confirmation and shows the
     # one-time plaintext
@@ -205,7 +211,7 @@ class SudoModeTest < Redmine::IntegrationTest
       post(
         '/my/api_tokens',
         :params => {
-          :token => {:name => 'CI server', :expires_on => expires_on},
+          :token => {:name => 'CI server', :expires_on => expires_on, :scopes => ['view_issues']},
           :sudo_password => 'jsmith'
         }
       )
@@ -213,6 +219,7 @@ class SudoModeTest < Redmine::IntegrationTest
     assert_response :success
     token = Token.order(:id => :desc).first
     assert_equal 'pat', token.action
+    assert_equal 'view_issues', token.scopes
     assert_select '.box pre', :text => /\A[0-9a-f]{40}\z/
   end
 
