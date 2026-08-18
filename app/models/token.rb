@@ -83,10 +83,12 @@ class Token < ApplicationRecord
   # Records that the token was used, at most once per minute so that a
   # request does not systematically issue a write. The first use is
   # always recorded: until then updated_on still equals created_on, and
-  # skipping it would leave the token reported as never used
+  # skipping it would leave the token reported as never used. The value
+  # written is kept at least one second after created_on so that it
+  # remains distinguishable on databases with second-precision timestamps
   def update_last_used
     if updated_on.nil? || updated_on == created_on || updated_on < 1.minute.ago
-      update_columns(:updated_on => Time.current)
+      update_columns(:updated_on => [Time.current, created_on + 1.second].max)
     end
   end
 
