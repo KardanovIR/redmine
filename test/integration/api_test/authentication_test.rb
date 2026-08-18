@@ -161,4 +161,82 @@ class Redmine::ApiTest::AuthenticationTest < Redmine::ApiTest::Base
     assert_response :success
     assert_select 'h2', :text => "#{user.initials} #{user.name}"
   end
+
+  def test_api_should_accept_http_basic_auth_using_personal_access_token
+    user = User.generate!
+    token = generate_pat(user)
+    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+    assert_response :ok
+  end
+
+  def test_api_should_accept_auth_using_personal_access_token_as_parameter
+    user = User.generate!
+    token = generate_pat(user)
+    get "/users/current.xml?key=#{token.plain_value}"
+    assert_response :ok
+  end
+
+  def test_api_should_accept_auth_using_personal_access_token_as_request_header
+    user = User.generate!
+    token = generate_pat(user)
+    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+    assert_response :ok
+  end
+
+  def test_api_should_deny_auth_using_expired_personal_access_token
+    user = User.generate!
+    token = generate_pat(user)
+    token.update_column(:expires_on, Date.yesterday)
+
+    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+    assert_response :unauthorized
+    assert response.headers.has_key?('WWW-Authenticate')
+  end
+
+  def test_api_should_deny_auth_using_revoked_personal_access_token
+    user = User.generate!
+    token = generate_pat(user)
+    key = token.plain_value
+    token.destroy
+
+    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => key}
+    assert_response :unauthorized
+  end
+
+  def test_api_should_deny_auth_using_personal_access_token_digest
+    user = User.generate!
+    token = generate_pat(user)
+    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.value.to_s}
+    assert_response :unauthorized
+  end
+
+  def test_api_should_accept_personal_access_token_when_twofa_is_active
+    user = User.generate! do |u|
+      u.password = 'my_password'
+      u.update(twofa_scheme: 'totp')
+    end
+    token = generate_pat(user)
+
+    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+    assert_response :ok
+
+    get '/users/current.xml', :headers => credentials(user.login, 'my_password')
+    assert_response :unauthorized
+  end
+
+  def test_api_should_accept_switch_user_header_with_admin_personal_access_token
+    token = generate_pat(User.find(1))
+    su = User.find(4)
+
+    get '/users/current', :headers => {'X-Redmine-API-Key' => token.plain_value, 'X-Redmine-Switch-User' => su.login}
+    assert_response :success
+    assert_select 'h2', :text => "#{su.initials} #{su.name}"
+  end
+
+  private
+
+  def generate_pat(user)
+    Token.create!(:user => user, :action => 'pat', :name => 'Test',
+                  :expires_on => 1.month.from_now.to_date)
+  end
 end

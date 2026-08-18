@@ -63,4 +63,16 @@ class Redmine::ApiTest::DisabledRestApiTest < Redmine::ApiTest::Base
     get "/news.json", :headers => credentials(@token.value, 'X')
     assert_response :forbidden
   end
+
+  def test_with_a_valid_personal_access_token
+    @user = User.generate!
+    @token = Token.create!(:user => @user, :action => 'pat', :name => 'Test',
+                           :expires_on => 1.month.from_now.to_date)
+
+    get "/news.xml?key=#{@token.plain_value}"
+    assert_response :forbidden
+
+    get "/news.json?key=#{@token.plain_value}"
+    assert_response :forbidden
+  end
 end
