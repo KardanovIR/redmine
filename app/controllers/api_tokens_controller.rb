@@ -65,8 +65,8 @@ class ApiTokensController < ApplicationController
   # Personal access tokens are managed through the web UI only: sudo mode
   # and CSRF protection do not apply to API-format requests, and any
   # non-HTML create would persist a token whose one-time plaintext is
-  # never delivered
+  # never delivered. A */* accept header renders HTML and stays allowed
   def deny_non_html_request
-    render_404 unless request.format.html?
+    render_404 unless request.format.html? || request.format == '*/*'
   end
 end

@@ -9,7 +9,8 @@
 </fieldset>
 <% perms_by_module = Redmine::AccessControl.permissions.group_by {|p| p.project_module.to_s} %>
 <% perms_by_module.keys.sort.each do |mod| %>
-    <fieldset><legend><%= mod.blank? ? l(:label_project) : l_or_humanize(mod, :prefix => 'project_module_') %></legend>
+    <% fieldset_id = "token-scopes-#{mod.presence || 'project'}" %>
+    <fieldset id="<%= fieldset_id %>"><legend><%= toggle_checkboxes_link("##{fieldset_id} input[type=checkbox]:enabled") %><%= mod.blank? ? l(:label_project) : l_or_humanize(mod, :prefix => 'project_module_') %></legend>
     <% perms_by_module[mod].each do |permission| %>
         <label class="floating">
         <%= check_box_tag 'token[scopes][]', permission.name.to_s,

@@ -121,6 +121,22 @@ class ApiTokensControllerTest < Redmine::ControllerTest
     assert_response :not_found
   end
 
+  def test_index_should_be_accessible_with_wildcard_accept_header
+    @request.accept = '*/*'
+    get :index
+    assert_response :success
+  end
+
+  def test_index_should_show_a_scope_toggle_per_module_section
+    get :index
+    assert_response :success
+
+    module_count = Redmine::AccessControl.permissions.map {|p| p.project_module.to_s}.uniq.size
+    assert_select '#scopes fieldset legend a[onclick*=?]', 'toggleCheckboxesBySelector',
+                  :count => module_count
+    assert_select '#token-scopes-project legend a[onclick*=?]', 'toggleCheckboxesBySelector'
+  end
+
   def test_create_with_any_non_html_format_should_be_refused
     %w(js xml csv pdf).each do |format|
       assert_no_difference 'Token.count' do
