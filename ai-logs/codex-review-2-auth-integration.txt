@@ -1,0 +1,2146 @@
+OpenAI Codex v0.146.0-alpha.9.2
+--------
+workdir: /Users/ikardanov/Desktop/taxd/redmine
+model: gpt-5.6-sol
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 01a015ed-b648-74e2-9d07-cc1470a41ca2
+--------
+user
+current changes
+exec
+/bin/zsh -lc "git status --short && printf '\\n--- INSTRUCTION FILES ---\\n' && find .. -name AGENTS.md -o -name AGENTS.override.md -o -name CLAUDE.md 2>/dev/null | sort && printf '\\n--- DIFF STAT ---\\n' && git diff --stat && git diff --cached --stat" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 0ms:
+ M .gitignore
+ M app/controllers/application_controller.rb
+ M test/integration/api_test/authentication_test.rb
+ M test/integration/api_test/disabled_rest_api_test.rb
+?? CLAUDE.md
+?? PAT_PLAN.md
+?? PAT_REQUIREMENTS.md
+?? Redmine API authentication_.pdf
+
+--- INSTRUCTION FILES ---
+../redmine/CLAUDE.md
+
+--- DIFF STAT ---
+ .gitignore                                         |  2 +
+ app/controllers/application_controller.rb          |  5 +-
+ test/integration/api_test/authentication_test.rb   | 78 ++++++++++++++++++++++
+ .../integration/api_test/disabled_rest_api_test.rb | 12 ++++
+ 4 files changed, 95 insertions(+), 2 deletions(-)
+
+exec
+/bin/zsh -lc "printf '%s\\n' '--- CLAUDE.md ---' && cat CLAUDE.md && printf '%s\\n' '\\n--- WORKTREE DIFF ---' && git diff -- . ':"'!Redmine API authentication_.pdf'"' && printf '%s\\n' '\\n--- CACHED DIFF ---' && git diff --cached && printf '%s\\n' '\\n--- PAT_REQUIREMENTS.md ---' && cat PAT_REQUIREMENTS.md && printf '%s\\n' '\\n--- PAT_PLAN.md ---' && cat PAT_PLAN.md && printf '%s\\n' '\\n--- .gitignore ---' && cat .gitignore" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 0ms:
+--- CLAUDE.md ---
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+Redmine — a project management web application built on Ruby on Rails 7.2 (Ruby 3.2–3.4), licensed GPLv2. This checkout is currently a detached HEAD at the `6.1.2` tag (6.1-stable line). Upstream development happens on https://www.redmine.org (Subversion, mirrored to GitHub); GitHub PRs are not reviewed by core developers.
+
+Frontend uses importmap-rails + Stimulus + Propshaft — there is no JS build step. The only Node dependency is stylelint.
+
+## Setup
+
+```
+cp config/database.yml.example config/database.yml   # then edit; both development and test DBs are needed
+bundle install
+bundle exec rake generate_secret_token
+bundle exec rake db:migrate
+bundle exec rake redmine:load_default_data           # optional: default roles/trackers/statuses/workflow
+bin/rails server
+```
+
+## Tests
+
+Tests are Minitest, in `test/unit`, `test/functional`, `test/integration` (incl. `test/integration/api_test`), and `test/system` (Capybara/Chrome).
+
+```
+bundle exec rake test                       # full suite (excludes system tests)
+ruby test/unit/issue_test.rb                # single file
+ruby test/unit/issue_test.rb -n test_create # single test
+PARALLEL_WORKERS=8 bundle exec rake test    # parallel
+bin/rails test:system                       # Capybara tests (needs Chrome in PATH)
+bundle exec rake test:routing               # routing tests only
+```
+
+- Local setup here: Postgres 14 runs in Docker on port 47948 (`docker compose up -d`; compose file is gitignored), and tests run with Homebrew `ruby@3.4` (`export PATH="/opt/homebrew/opt/ruby@3.4/bin:$PATH"`).
+- On macOS, `PARALLEL_WORKERS` forking segfaults the `pg` gem in `connect_start` unless you set `PGGSSENCMODE=disable OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` first.
+- All fixtures are loaded globally (`fixtures :all` in `test/test_helper.rb`); tests are transactional. Fixtures live in `test/fixtures/` and are shared across the whole suite — changing one can break unrelated tests.
+- SCM tests need test repositories: `rake test:scm:setup:all` (unpacked into `tmp/test/`); they are skipped if repositories are absent. LDAP tests are likewise skipped without a server at 127.0.0.1:389 (override with `REDMINE_TEST_LDAP_SERVER`).
+- Test helpers: `test/object_helpers.rb` provides generators like `Issue.generate!`, `User.generate!`.
+
+## Lint
+
+```
+bundle exec rubocop [file ...]                          # uses .rubocop.yml + .rubocop_todo.yml
+npx stylelint "app/assets/stylesheets/**/*.css"         # after `yarn install`
+```
+
+## Architecture
+
+Classic Rails monolith (fat models, no service layer). The non-obvious, cross-cutting pieces:
+
+- **Central registry** — `lib/redmine/preparation.rb` (run from `config/initializers/30-redmine.rb`) declares all permissions (`AccessControl.map`), menus (`MenuManager.map`), activity providers, and search providers. Adding any new permission/menu item/searchable type starts here.
+- **Authorization** — role-based per project. Permissions declared in `preparation.rb` map to controller/actions; controllers enforce via `before_action :authorize` and code checks `User#allowed_to?(permission, project)`. Project features are gated by `EnabledModule` (the `:project_module` option in permission declarations).
+- **Mass assignment** — models use `Redmine::SafeAttributes` (`safe_attributes` declarations, `Issue#safe_attributes=`) rather than strong parameters; whether an attribute is writable can depend on the current user's permissions and workflow rules.
+- **Query system** — `app/models/query.rb` is the base for `IssueQuery`, `ProjectQuery`, `TimeEntryQuery`, `UserQuery`, etc. It powers all filterable/sortable list views, saved queries, and CSV/API output. New list filters/columns are added in the Query subclass, not the controller.
+- **Custom fields** — `CustomField` (per-type subclasses like `IssueCustomField`) + `CustomValue`, with rendering/validation delegated to format classes in `lib/redmine/field_format.rb`.
+- **Issue lifecycle** — changes are recorded as `Journal`/`JournalDetail`; status transitions are constrained by `WorkflowTransition`/`WorkflowPermission` per (tracker, role, old status, new status). Issues and projects are nested sets (`lib/redmine/nested_set/`).
+- **Model mixins** — `lib/plugins/acts_as_*` (attachable, watchable, searchable, event, activity_provider, customizable, tree) give models their cross-cutting behaviors; `lib/redmine/acts/` adds positioned/mentionable. When adding a feature like attachments or watchers to a model, use these.
+- **Plugin & hook system** — third-party plugins go in `plugins/` and register via `Redmine::Plugin.register`; core exposes extension points through `lib/redmine/hook.rb` (`call_hook` in views/controllers). Keep `call_hook` sites intact when editing views.
+- **REST API** — controllers opt in with `accept_api_auth`; responses are rendered by `*.api.rsb` builder templates (custom Builder DSL in `lib/redmine/views/builders/`) serving both XML and JSON from one template. API tests live in `test/integration/api_test/`.
+- **Settings** — application settings are `Setting` records with defaults in `config/settings.yml` (accessed as `Setting.foo`); infrastructure config (mail, SCM binaries, attachments) is `config/configuration.yml`. `Setting.clear_cache` matters in tests.
+- **SCM integration** — repository adapters in `lib/redmine/scm/adapters/` behind `Repository` model subclasses (`app/models/repository/`).
+- **i18n** — all user-facing strings go through `l(:label_...)` with translations in `config/locales/` (`en.yml` is the base).
+
+Source files carry the GPL header block — keep it when creating new Ruby files alongside existing ones.
+\n--- WORKTREE DIFF ---
+diff --git a/.gitignore b/.gitignore
+index 444173c3b..b90e25681 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -9,6 +9,8 @@
+ /config/additional_environment.rb
+ /config/configuration.yml
+ /config/database.yml
++/docker-compose.yml
++/codex-review.md
+ /config/email.yml
+ /config/secrets.yml
+ /config/initializers/session_store.rb
+diff --git a/app/controllers/application_controller.rb b/app/controllers/application_controller.rb
+index a01d5c75f..bd00ad7cb 100644
+--- a/app/controllers/application_controller.rb
++++ b/app/controllers/application_controller.rb
+@@ -129,7 +129,7 @@ class ApplicationController < ActionController::Base
+     end
+     if user.nil? && Setting.rest_api_enabled? && accept_api_auth?
+       if (key = api_key_from_request)
+-        # Use API key
++        # Use API key or personal access token
+         user = User.find_by_api_key(key)
+       elsif access_token = Doorkeeper.authenticate(request)
+         # Oauth
+@@ -140,7 +140,8 @@ class ApplicationController < ActionController::Base
+           doorkeeper_render_error
+         end
+       elsif /\ABasic /i.match?(request.authorization.to_s)
+-        # HTTP Basic, either username/password or API key/random
++        # HTTP Basic, either username/password or an API key or personal
++        # access token as username with a random password
+         authenticate_with_http_basic do |username, password|
+           user = User.try_to_login(username, password)
+           # Don't allow using username/password when two-factor auth is active
+diff --git a/test/integration/api_test/authentication_test.rb b/test/integration/api_test/authentication_test.rb
+index 4145fb969..6a0e5da02 100644
+--- a/test/integration/api_test/authentication_test.rb
++++ b/test/integration/api_test/authentication_test.rb
+@@ -161,4 +161,82 @@ class Redmine::ApiTest::AuthenticationTest < Redmine::ApiTest::Base
+     assert_response :success
+     assert_select 'h2', :text => "#{user.initials} #{user.name}"
+   end
++
++  def test_api_should_accept_http_basic_auth_using_personal_access_token
++    user = User.generate!
++    token = generate_pat(user)
++    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
++    assert_response :ok
++  end
++
++  def test_api_should_accept_auth_using_personal_access_token_as_parameter
++    user = User.generate!
++    token = generate_pat(user)
++    get "/users/current.xml?key=#{token.plain_value}"
++    assert_response :ok
++  end
++
++  def test_api_should_accept_auth_using_personal_access_token_as_request_header
++    user = User.generate!
++    token = generate_pat(user)
++    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
++    assert_response :ok
++  end
++
++  def test_api_should_deny_auth_using_expired_personal_access_token
++    user = User.generate!
++    token = generate_pat(user)
++    token.update_column(:expires_on, Date.yesterday)
++
++    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
++    assert_response :unauthorized
++    assert response.headers.has_key?('WWW-Authenticate')
++  end
++
++  def test_api_should_deny_auth_using_revoked_personal_access_token
++    user = User.generate!
++    token = generate_pat(user)
++    key = token.plain_value
++    token.destroy
++
++    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => key}
++    assert_response :unauthorized
++  end
++
++  def test_api_should_deny_auth_using_personal_access_token_digest
++    user = User.generate!
++    token = generate_pat(user)
++    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.value.to_s}
++    assert_response :unauthorized
++  end
++
++  def test_api_should_accept_personal_access_token_when_twofa_is_active
++    user = User.generate! do |u|
++      u.password = 'my_password'
++      u.update(twofa_scheme: 'totp')
++    end
++    token = generate_pat(user)
++
++    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
++    assert_response :ok
++
++    get '/users/current.xml', :headers => credentials(user.login, 'my_password')
++    assert_response :unauthorized
++  end
++
++  def test_api_should_accept_switch_user_header_with_admin_personal_access_token
++    token = generate_pat(User.find(1))
++    su = User.find(4)
++
++    get '/users/current', :headers => {'X-Redmine-API-Key' => token.plain_value, 'X-Redmine-Switch-User' => su.login}
++    assert_response :success
++    assert_select 'h2', :text => "#{su.initials} #{su.name}"
++  end
++
++  private
++
++  def generate_pat(user)
++    Token.create!(:user => user, :action => 'pat', :name => 'Test',
++                  :expires_on => 1.month.from_now.to_date)
++  end
+ end
+diff --git a/test/integration/api_test/disabled_rest_api_test.rb b/test/integration/api_test/disabled_rest_api_test.rb
+index c95f8fb61..71521c98f 100644
+--- a/test/integration/api_test/disabled_rest_api_test.rb
++++ b/test/integration/api_test/disabled_rest_api_test.rb
+@@ -63,4 +63,16 @@ class Redmine::ApiTest::DisabledRestApiTest < Redmine::ApiTest::Base
+     get "/news.json", :headers => credentials(@token.value, 'X')
+     assert_response :forbidden
+   end
++
++  def test_with_a_valid_personal_access_token
++    @user = User.generate!
++    @token = Token.create!(:user => @user, :action => 'pat', :name => 'Test',
++                           :expires_on => 1.month.from_now.to_date)
++
++    get "/news.xml?key=#{@token.plain_value}"
++    assert_response :forbidden
++
++    get "/news.json?key=#{@token.plain_value}"
++    assert_response :forbidden
++  end
+ end
+\n--- CACHED DIFF ---
+\n--- PAT_REQUIREMENTS.md ---
+# Personal Access Tokens for Redmine — Scope & Requirements
+
+Source materials:
+
+- `Redmine API authentication_.pdf` (TaxDome technical challenge, root of this repo)
+- [Redmine #43881](https://www.redmine.org/issues/43881) — "Strengthen API authentication: API tokens with expiration, scopes, rate limiting and audit logging" — including all journal comments
+- Related tickets: [#43938](https://www.redmine.org/issues/43938) (last-used tracking, **closed, shipped in 7.0.0**), [#35001](https://www.redmine.org/issues/35001) (2FA vs Basic auth, closed), [#44063](https://www.redmine.org/issues/44063) (API key rotation, open)
+
+## 1. The challenge, distilled
+
+The task is a real open ticket from Redmine's tracker. The full ticket proposes six pillars;
+the challenge explicitly narrows the scope:
+
+| Pillar | Status for this challenge |
+|---|---|
+| 1. Personal access tokens (PATs) | **Required core** — must be working |
+| 2. Scoped permissions | Optional, counts in favor |
+| 3. Rate limiting | **Out of scope** (already being worked in the ticket) |
+| 4. Structured audit logging | Optional, counts in favor |
+| 5. Granular endpoint control | Optional, counts in favor |
+| 6. CORS configuration | Optional, counts in favor |
+
+Constraints and deliverables:
+
+- Branch off tag `6.1.2` (this checkout is already at that tag), open an MR from the work
+  branch into the branch forked off.
+- Time guideline ~2 hours: a small, defensible slice with strong artifacts beats a
+  half-finished large one.
+- Deliverables: the git repo/MR, unedited AI-session logs + commit history, and a README
+  covering approach, what's done, what's deferred, assumptions, how to run/verify, and for
+  the PAT core: how it works and the limits of the approach.
+- Implementation trade-offs are ours to choose but must be defended in the README.
+
+## 2. Why the ticket exists (problem statement)
+
+Redmine's API authentication today is a **single, static, plaintext API key per user**:
+
+- Web login can be protected by 2FA, but the API key bypasses it entirely — one static
+  credential grants the user's full permissions forever.
+- The key is stored in plaintext in the `tokens` table (`action = 'api'`,
+  `max_instances: 1`, no expiration) and is viewable at any time from **My account →
+  Show API key** (`app/models/token.rb`, `my_controller.rb`).
+- No expiration, no revocation granularity (one key for all integrations — resetting it
+  breaks everything), no last-used visibility, no scoping.
+
+## 3. Ticket discussion — who said what, and how much weight it carries
+
+Participants across #43881 and the directly related #43938, with their roles on
+redmine.org (functional authority inferred from what they actually do on the tracker):
+
+| Person | Formal role | Functional authority | Input |
+|---|---|---|---|
+| Vincent Robert | Contributor (since 2013) | Ticket author; his phase-1 patch for #43938 was accepted | Wrote the 6-pillar proposal and the phased rollout; landed last-used tracking as "a first step toward #43881" |
+| Marius Bălteanu | Contributor, **Release manager** | **Core committer** — commits patches, sets target versions | On rate limiting: "why didn't you use the existing Rails 7.2 `rate_limit` API?"; committed #43938 after generalizing labels; moved token-usage logic **into the model** |
+| Go Maeda | Contributor (since 2014) | **Core committer** — closed #35001, reopened #43938 over test failures | Reopened a committed patch because two functional tests failed; added UI screenshot for clarity |
+| Holger Just | Contributor (since 2008) | Long-time community expert; his design review of #43938 was fully adopted | Rejected per-request DB writes (lock contention); pushed update logic into `Token` query methods; suggested reusing existing columns |
+| Dennis Buehring | Community member (no role) | Feature requester | Wants token generation restricted per role ("allow/enable token generation only for specific users") |
+| Marco Descher | Community member (since 2011) | Feature requester | Filed #44063 (enforceable/automated key rotation); linked an OAuth-plugin approach |
+| Iurii Dremov | New contributor (registered 2026-07) | Patch author for pillar 3 | Working rate-limiting patch against trunk; iterating under Marius's guidance |
+
+Maintainer signals that generalize beyond rate limiting (these are the revealed
+preferences of the people who will judge a PAT patch):
+
+1. **Reuse existing mechanisms over bespoke code.** Marius's first response to a working
+   custom rate limiter was "why not the built-in Rails API?". In #43938 the accepted
+   design reused the existing `updated_on` column instead of adding `last_used_on` —
+   explicitly praised because *no migration was required*.
+2. **No hot-path DB writes.** Holger Just's objection killed per-request writes;
+   the accepted design skips the update unless the timestamp is >1 minute stale.
+3. **Logic belongs in the model.** Marius explicitly "moved the token usage logic into
+   the model" after committing; Holger suggested integrating updates into `Token` query
+   methods "so other token types benefit too".
+4. **The bar is: full test suite green + RuboCop clean.** Go Maeda reopened an
+   already-committed patch over two functional test failures. Iurii's patch notes lead
+   with test counts and RuboCop status — that's the community norm for patches.
+5. **i18n labels should be generalized** for reuse across token types (Marius reworked
+   Vincent's labels for exactly this reason), and UI changes are expected to be
+   self-explanatory (Go Maeda attached a screenshot to document the feature).
+
+## 4. Current state of this codebase (what we integrate with)
+
+The API auth path is small and centralized — all relevant code:
+
+- **Entry point**: `ApplicationController#find_current_user`
+  (`app/controllers/application_controller.rb:112`). For API requests it tries, in order:
+  1. API key from `key` param or `X-Redmine-API-Key` header → `User.find_by_api_key`
+  2. OAuth2 bearer token via Doorkeeper (`Doorkeeper.authenticate`), which sets
+     `user.oauth_scope` — permissions are then intersected with the scope inside
+     `User#allowed_to?`
+  3. HTTP Basic (username/password, or API key as username) — username/password is
+     already refused when the user has 2FA active (that's #35001, closed — behavior we
+     must preserve)
+- **Token storage**: `Token` model (`app/models/token.rb`) is an extensible registry:
+  `Token.add_action :api, max_instances: 1, validity_time: nil`. It already supports
+  per-action instance limits, validity windows, expired-token cleanup
+  (`Token.destroy_expired`), and lookup (`Token.find_active_user(action, key)`).
+- **User side**: `User#api_key` lazily creates the single `api` token;
+  `User.find_by_api_key` looks it up. UI lives in `MyController#show_api_key` /
+  `#reset_api_key` (sudo-protected) with routes `my/api_key`.
+- **Precedent for scopes**: Doorkeeper OAuth scopes already flow through
+  `User#oauth_scope` into `allowed_to?` — a PAT scope implementation can reuse the same
+  mechanism, exactly as the ticket suggests.
+- **Version gap to trunk**: #43938 (last-used tracking via `updated_on`) is fixed in
+  **7.0.0** — it is *not* in this 6.1.2 checkout. Anything we build should mirror that
+  accepted design rather than invent a competing one.
+
+Key observation: **there are no plugin hook points anywhere in this path.**
+`find_current_user`, `Token`, and `User.find_by_api_key` expose no `call_hook` sites; a
+plugin could only reach them by monkey-patching core classes.
+
+## 5. Required slice — personal access tokens (adjusted for contributor feedback)
+
+### Data model
+- **Extend the existing `Token` registry with a new action** (e.g.
+  `add_action :pat, max_instances: 10`) rather than building a parallel model.
+  This was originally an open trade-off; the maintainer feedback tilts it decisively:
+  reuse of the `Token` mechanism, minimal migration surface, and model-level logic are
+  exactly what got #43938 accepted. Add only the columns PATs genuinely need
+  (`name`, `expires_on`) to `tokens`; unused by other actions, but that beats a
+  parallel table + duplicated lookup/cleanup logic.
+- **Hashed storage**: store a SHA-256 digest in `tokens.value` (plaintext shown once at
+  creation). Lookup stays a single indexed `find_by` — digest the presented key first.
+  This is the one deliberate break from current `Token` semantics (legacy actions store
+  plaintext); confine it to the `pat` action and defend it in the README. Per the
+  ticket, expiration is mandatory for PATs.
+- **Last-used tracking**: follow the *accepted* #43938 design verbatim — reuse
+  `updated_on`, update it **inside the Token lookup method** (model layer, not
+  controller), and **skip the write unless the timestamp is >1 minute stale**. No
+  per-request DB writes (Holger Just's review), no new column (Marius's commit).
+  Bonus: implementing it this way effectively backports the 7.0.0 behavior, so a future
+  merge to trunk conflicts minimally.
+
+### Authentication path
+- In `find_current_user`, resolve the presented key against PATs **in addition to** the
+  legacy API key (backward compatibility is explicitly phase 1 of the author's rollout).
+  Applies to both the header/param path and the Basic-auth-with-key path.
+- Reject expired tokens (`Token`'s existing `validity_time`/`expired?` machinery where
+  possible, per-token `expires_on` otherwise).
+- Preserve #35001 behavior: PAT usable as Basic-auth username; username/password still
+  refused for 2FA users.
+
+### Management UI
+- "My account" section: list tokens (name, created, expires, last used), create (show
+  plaintext once), revoke. Follow the existing `my/api_key` pattern:
+  `require_sudo_mode`, routes in `config/routes.rb`.
+- i18n: generalize labels for reuse across token types (Marius reworked #43938's labels
+  for exactly this; don't hardcode PAT-specific phrasing where a token-generic label
+  works). `en.yml` is the base locale.
+- Admin visibility (per-user token list / revocation) is part of the upstream proposal
+  but can be deferred — state it in the README if skipped.
+
+### Tests & quality bar
+- Model tests (`test/unit/`): hashing, expiration, uniqueness, throttled last-used
+  update, cleanup.
+- Integration/API tests (`test/integration/api_test/`): PAT authenticates via
+  `X-Redmine-API-Key`, `key` param, and Basic auth; expired/revoked PAT gets 401; legacy
+  key still works; 2FA user + PAT works, 2FA user + password does not.
+- Functional tests for the My-account controller actions — Go Maeda reopened a
+  *committed* patch over exactly this class of failure, so run the full functional suite
+  for touched controllers, not just new tests.
+- RuboCop clean on touched files; fixtures are global to the suite, so check for
+  collateral breakage (`bundle exec rake test`).
+
+### Optional pillars, re-ranked by ticket feedback
+1. **Role-gated token creation** (new — from Dennis Buehring's comment): a permission or
+   setting restricting who may create PATs. Community-requested, cheap to add on top of
+   the slice, directly responsive to the ticket thread. No maintainer endorsement yet,
+   so keep it small or note it as deferred.
+2. **Scopes**: cheapest of the original pillars — the `oauth_scope` plumbing already
+   exists and the ticket itself proposes reusing the OAuth2 scope mechanism.
+3. **Audit logging**: if attempted, use `ActiveSupport::Notifications` instrumentation —
+   the Marius/Iurii exchange establishes instrumentation events (e.g.
+   `rate_limit.action_controller`) as the preferred hook, not ad-hoc `logger.warn`.
+4. **Endpoint control / CORS**: no ticket discussion to build on; lowest priority.
+
+### Explicit non-goals (defer, and say so in README)
+- **Rate limiting** — out of scope by instruction, and actively claimed in-ticket by
+  Iurii Dremov with maintainer engagement; duplicating it would collide with his patch.
+- **Automated key rotation** (#44063, Marco Descher) — named multiple tokens with
+  expiration are the *enabler* for rotation; the automation itself is a separate ticket.
+- Admin lifetime policies, expiry notifications, per-token IP allowlists.
+
+## 6. Decision: core, not a plugin
+
+**Recommendation: commit the changes to Redmine core (this repo's `app/`, `lib/`,
+`db/migrate/`), not to `plugins/`.**
+
+Rationale:
+
+1. **The task is literally a core patch.** #43881 is an open ticket *on Redmine core*,
+   and the challenge asks for an MR from a work branch into the fork of `6.1.2` — i.e.
+   an upstream-style contribution. The ticket's own history confirms the path: its
+   phase-1 slice (#43938) was submitted as a core patch and committed to trunk by a core
+   committer. A plugin would answer a different question than the one being asked.
+2. **No extension points exist where the change must land.** Redmine's plugin API is
+   hooks (`lib/redmine/hook.rb`), menu/permission registration, and model mixins — none
+   of which cover `ApplicationController#find_current_user` or `Token`. A plugin
+   implementation would have to monkey-patch the authentication path, which for
+   security-critical code is fragile: load-order dependent, silently broken by core
+   upgrades, and harder to test. (Marco Descher's linked OAuth-plugin issue is the
+   exception that proves the rule — that work lives in `redmine_oauth` precisely because
+   it extends a plugin, not core auth.)
+3. **Core is already built for this extension.** `Token.add_action` is an in-core
+   registry designed for new token types; Doorkeeper scope plumbing already threads
+   through `User#allowed_to?`. Maintainer feedback in the ticket thread consistently
+   rewards going *with* the grain of existing core mechanisms.
+4. **Testability.** Core changes slot into the existing unit/functional/api_test suites
+   and CI matrix — and the committers demonstrably enforce that bar (Go Maeda reopening
+   #43938). Plugin tests live outside the default `rake test` run.
+5. **When a plugin *would* be right** — for completeness: if we were operating a
+   production Redmine we didn't want to fork, and upgrade-compatibility across releases
+   outweighed clean integration. That's not this task.
+\n--- PAT_PLAN.md ---
+# PAT Implementation Plan — features, modules, and file-change map
+
+Companion to `PAT_REQUIREMENTS.md`. Every file path and line anchor below was verified
+against this working tree (tag `6.1.2`). Features F1–F3 are the **required slice**;
+F4–F8 are optional pillars in priority order; F9–F10 are cross-cutting work items.
+
+Revised 2026-08-18 after the external review in `codex-review.md`: its six required
+corrections are folded into the binding decisions (items 8–13) and the affected feature
+sections; F4/F6 are relabeled honestly, F7's enforcement point is redesigned, and F8 is
+omitted from the plan per the review's recommendation.
+
+## Sequencing & ownership (resolves cross-feature conflicts)
+
+```
+F0  git branch off 6.1.2 (checkout is a detached HEAD — branch before the first commit)
+F1  PAT data model            ─┐
+F2  auth-path verification     ├─ required slice (~2h budget) + F10 README skeleton
+F3  My-account UI              ─┘
+─── everything below is opt-in if time remains ───
+F4  setting-gated creation    (lands its settings/_api/en.yml edits before F7)
+F5  scoped tokens             (anchors rewritten onto F3's ApiTokensController)
+F6  audit logging             (rebases onto F2's final find_current_user text)
+F7  endpoint control          (rebases onto F4's settings-tab edits)
+F8  CORS                      (fully independent, lowest priority)
+F9  test-impact gates         (runs continuously, not a build step)
+F10 README                    (skeleton at F1, finalized last)
+```
+
+Binding decisions (from the verification pass — these override the raw per-feature plans):
+
+1. **F1 owns the `user.rb:553` edit.** F1 and F2 both planned the same
+   `find_by_api_key` change; F2 shrinks to comments + the test matrix.
+2. **Zero fixture rows in `tokens.yml`.** F1 planned two PAT fixtures; F9 showed the
+   repo pattern (and the hashed design) demands runtime `Token.create!` + `plain_value`
+   instead. Fixtures are global to the suite — this removes all collateral risk.
+3. **Dedicated `ApiTokensController`** (F3's choice, precedent `EmailAddressesController`),
+   not new `MyController` actions. F5's and F9's MyController-based anchors are rewritten
+   accordingly (scope partial → `app/views/api_tokens/_scopes.html.erb`, functional tests
+   → `api_tokens_controller_test.rb`).
+4. **F1 exposes a token-returning lookup** (`Token.find_active_token(action, key)`) as
+   the primitive under `find_by_api_key` — F5 (scope assignment) and F6 (audit payload)
+   both need the matched Token, and retrofitting the seam later means rework.
+5. **Shared-anchor ordering:** `settings/_api.html.erb` rows and `settings.yml` entries
+   in order `rest_api_enabled → pat_creation → disabled_api_endpoints → jsonp`;
+   F3 establishes the token-generic `label_token_*` en.yml namespace, F5 extends it,
+   F4 then F7 append at the `setting_` anchor (~line 492).
+6. **Drop the "never expires" display branch** F3 planned — expiration is mandatory
+   (`validates_presence_of :expires_on`), so that branch would be unreachable dead code
+   that misleads reviewers.
+7. **Sudo mode on the new controller:** keep `require_sudo_mode` on `:create, :destroy`;
+   `:index` shows only metadata (digests are irreversible), matching the
+   EmailAddressesController precedent. State the choice in the README.
+8. **The new controller is authenticated and HTML-only** (codex-review #1):
+   `before_action :require_login` explicitly (MyController precedent, `my_controller.rb:20`
+   — `login_required` defaults to 0 in `settings.yml:29`, so anonymous can otherwise
+   reach it), **no** `accept_api_auth`, and non-HTML formats rejected — sudo mode
+   deliberately passes API-format requests through (`sudo_mode.rb:154-160`), so a
+   crafted `.json` POST would bypass both CSRF and sudo. Mandatory tests: anonymous
+   GET/POST/DELETE redirect to login; `.json` create is refused.
+9. **No silent eviction for PATs** (codex-review #2): `delete_previous_tokens`
+   (`token.rb:134-147`) must not apply its max-instances cleanup to the `pat` action —
+   automatic LRU revocation is right for sessions, wrong for named user-managed
+   credentials (creating token 11 would silently kill an integration). Decision: no
+   arbitrary cap for this slice; unbounded-per-user documented in the README, with a
+   visible validation-error limit named as the follow-up if maintainers want one.
+10. **Three-method Token lookup contract** (codex-review #3): `find_token` stays a pure
+    lookup + constant-time verification (it serves recovery/registration/2FA flows that
+    deliberately inspect expired tokens, `account_controller.rb:56-70`); a new
+    `find_active_token` rejects expired tokens and inactive owners **then** performs the
+    throttled `updated_on` write (so a locked user's attempt never records usage);
+    `find_active_user` becomes a thin wrapper returning `find_active_token(...)&.user`.
+    This also delivers the token-returning seam F5/F6 need with no inconsistency.
+11. **Full PAT validation spec** (codex-review #4): name presence + max length 255;
+    `expires_on` present **and** in the future on create (presence alone allows creating
+    an already-expired token); boundary semantics fixed and tested — the token is valid
+    through `expires_on` and rejected starting the following day; a test that the stored
+    digest itself is not accepted as a bearer token; a test that `plain_value` is nil
+    after reload.
+12. **`Cache-Control: no-store` on every response containing `plain_value`**
+    (codex-review #5) — without it the back/forward cache or an intermediary may retain
+    the only copy of the secret. Header asserted in the functional tests.
+13. **Migration reversibility defined** (codex-review #6): the value-limit widen keeps
+    `default: ""` / `null: false`, and its `down` deletes `pat` rows before narrowing
+    back to 40 (documented as destructive) — never a silent truncation.
+
+---
+
+## F1 — PAT data model (required, ~45 min)
+
+Extend the existing `Token` registry in place — no new model. Register a `pat` action
+via a new `:hashed` option on `add_action`; store SHA-256 hex digests in `tokens.value`
+(plaintext from the existing `generate_token_value`, exposed once via
+`attr_reader :plain_value`); mandatory future-dated `expires_on`; expired PATs purged by
+`Token.destroy_expired`. Lookup follows the three-method contract (binding decision 10):
+`find_token` pure, `find_active_token` enforces expiry + active owner and performs the
+throttled `updated_on` last-used write (#43938 semantics: skip unless >1 min stale),
+`find_active_user` wraps it. `delete_previous_tokens` skips the `pat` action — no silent
+eviction (binding decision 9).
+
+**Modules:** `app/models` (Token, User), `db/migrate`, `test/unit`.
+
+| Change | File | Anchor |
+|---|---|---|
+| modify | `app/models/token.rb` | `add_action` :32, `generate_new_token` :47, `expired?` :52, `destroy_expired` :75, `find_token` :113, validations :22 |
+| modify | `app/models/user.rb` | `has_one :api_token` :102 (add `has_many :pat_tokens`), `find_by_api_key` :553 (`Token.find_active_user('api', key) \|\| Token.find_active_user('pat', key)`, legacy first) |
+| create | `db/migrate/20260818000001_change_tokens_value_limit.rb` | widen `tokens.value` 40→64 (SHA-256 hex; original limit at `001_setup.rb:194`) |
+| create | `db/migrate/20260818000002_add_tokens_name_and_expires_on.rb` | nullable `name` (string) + `expires_on` (date) |
+| tests | `test/unit/token_test.rb`, `test/unit/user_test.rb` | extend after :136-139 / :884-905 |
+
+Key constraints: digesting is **pat-action-scoped** (generic digesting breaks every
+legacy-key test); PAT value stays pure hex (the `/\A[a-z0-9]+\z/i` guard at
+`token.rb:116` rejects prefixed formats); expiry enforcement and the last-used write
+live in `find_active_token`, never in `find_token`, so recovery/registration flows that
+inspect expired tokens (`account_controller.rb:56-70`) and locked-user attempts are
+untouched; validations per binding decision 11 (name presence/length, future
+`expires_on`, boundary = valid through the date); uniqueness of the stored digest,
+digest-not-a-bearer, and `plain_value`-gone-after-reload each get an explicit test;
+the widen migration's `down` follows binding decision 13.
+
+## F2 — Auth-path integration & verification (required, ~30 min)
+
+With F1's `find_by_api_key` seam, **both** controller auth paths light up with zero
+logic changes: the header/key-param branch (`application_controller.rb:133`) and
+Basic-with-key-as-username (`:152`) already delegate to `User.find_by_api_key`. 2FA
+refusal (#35001, lines 147-150), the 401 `WWW-Authenticate` path (:293), sudo-mode
+(`api_request?` short-circuit, `sudo_mode.rb:158`) and switch-user (:160-168) are
+provably untouched. F2 is comments + proof.
+
+**Modules:** `app/controllers` (comment-only), `test/unit`, `test/integration/api_test`.
+
+| Change | File | Anchor |
+|---|---|---|
+| modify | `app/controllers/application_controller.rb` | comments at :132 and :143 only |
+| tests | `test/unit/user_test.rb` | PAT resolves / expired nil / locked-user nil / legacy regression |
+| tests | `test/integration/api_test/authentication_test.rb` | PAT via header, key param, Basic username (mirror :58/:72/:86); expired & revoked → 401; 2FA user + PAT ok while 2FA + password stays 401 (beside :49); optional switch-user mirror of :131 |
+| tests | `test/integration/api_test/disabled_rest_api_test.rb` | PAT refused when `rest_api_enabled` off |
+
+## F3 — Management UI in My account (required, ~50 min)
+
+New `ApiTokensController` (index/create/destroy, `before_action :require_login`,
+`require_sudo_mode :create, :destroy`, `self.main_menu = false`, HTML-only — no
+`accept_api_auth`, non-HTML formats rejected; binding decision 8), scoped to
+`User.current`. Create re-renders index with the one-time plaintext in a highlighted box
+(no redirect — plaintext lives only in that response) and sets
+`Cache-Control: no-store` via `no_store` on that response (binding decision 12). Sidebar link inside the existing `Setting.rest_api_enabled?` block. An
+"expired" badge for past-`expires_on` tokens not yet purged (they vanish when
+`destroy_expired` runs — document this lifecycle in the README).
+
+**Modules:** `app/controllers` (new), `app/views/api_tokens` (new) + `app/views/my`,
+`config` (routes, en.yml), `test/functional`, `test/integration`.
+
+| Change | File | Anchor |
+|---|---|---|
+| create | `app/controllers/api_tokens_controller.rb` | precedent: `email_addresses_controller.rb` |
+| create | `app/views/api_tokens/index.html.erb` | plaintext box mirrors `my/show_api_key`; list table + inline create form mirrors `email_addresses/_index` |
+| modify | `config/routes.rb` | after :98 — `get/post 'my/api_tokens'`, `delete 'my/api_tokens/:id'` |
+| modify | `app/views/my/_sidebar.html.erb` | inside `rest_api_enabled?` block (:21-48) |
+| modify | `config/locales/en.yml` | `notice_` :181, `field_expires_on` :297, `label_api_token*` + `label_token_*` :1032, `button_revoke` :1189, `text_api_token_shown_once` |
+| create | `test/functional/api_tokens_controller_test.rb` | plaintext-once, digest-not-plaintext stored, cross-user 404, validation errors, anonymous GET/POST/DELETE → login redirect, `.json` create refused, `Cache-Control: no-store` header on the plaintext response |
+| tests | `test/functional/my_controller_test.rb` :827+, `test/integration/routing/my_test.rb` :34-35, `test/integration/sudo_mode_test.rb` :188+ | sidebar link; routing (critic-flagged, owned by F3); sudo challenge-then-replay preserves token params |
+
+## F4 — Global PAT-creation toggle (optional #1, ~35 min)
+
+*Honest labeling per codex-review: this is a global on/off switch, not the per-user/role
+gating Dennis Buehring asked for. It's still the right first slice (master switch), but
+the README must state that genuine per-user/group policy is deferred — a role-level
+flag with "any role grants" semantics can be layered on top later without rework.*
+
+New boolean admin Setting `rest_api_pat_creation_enabled` (default 1,
+`security_notifications: 1`) on the API settings tab, surfaced as
+`User#pat_creation_allowed?` (precedent `own_account_deletable?`, `user.rb:814`).
+A Role permission was evaluated and **rejected**: `AccessControl` permissions are
+membership-scoped (`User#roles` is membership-derived, `user.rb:624`), so API-only users
+without projects could never be granted it. No migration; `Setting.load_available_settings`
+auto-defines the accessor. Enforcement (before_action 403 + hidden form) lands in F3's
+controller/view. Gates creation only — existing PATs keep authenticating.
+
+**Files:** modify `config/settings.yml` (:333-335), `app/views/settings/_api.html.erb`
+(:4), `config/locales/en.yml` (:492), `app/models/user.rb` (:814); tests in
+`test/unit/user_test.rb` (`with_settings`) and `test/functional/settings_controller_test.rb`.
+
+## F5 — Scoped tokens (optional #2, ~60 min)
+
+Nullable `tokens.scopes` text column (space-separated, Doorkeeper storage convention —
+named `scopes`, not `scope`, to avoid the AR DSL). Valid names =
+`Redmine::AccessControl.permissions.map(&:name) + [:admin]` — the exact list Doorkeeper
+registers at `30-redmine.rb:51-52`. On auth, the model lookup sets
+`user.oauth_scope = token.scope_list | AccessControl.public_permissions.map(&:name)`
+(the public-permission union is load-bearing: `Role#allowed_permissions` at
+`role.rb:308-309` intersects against *all* permissions, so omitting it silently loses
+anonymous-level access — pinned by a dedicated test). Blank scopes ⇒ `oauth_scope` nil ⇒
+full access (backward compatible; defend in README). Zero changes to
+`admin?`/`allowed_to?` — existing plumbing enforces.
+
+**Files:** create `db/migrate/20260818000005_add_scopes_to_tokens.rb`,
+`app/views/api_tokens/_scopes.html.erb` (mirrors `doorkeeper/applications/_form` :15-38);
+modify `app/models/token.rb` (scope_list/validation), `app/models/user.rb` (assignment in
+the F1 seam), `app/controllers/api_tokens_controller.rb` (permit `scopes[]`),
+`config/locales/en.yml` (reuse OAuth keys :1172/:1365/:1369 + token-generic additions);
+tests across token/user unit, authentication integration (in-scope 200 / out-of-scope
+403 / public-endpoint 200 / non-admin scope denies switch-user), and the F3 functional file.
+
+## F6 — Authentication event logging (optional #3, ~60 min)
+
+*Renamed per codex-review: this instruments authentication decisions only — it cannot
+carry the final response status and is not the queryable per-request audit log the
+upstream pillar describes (token, endpoint, method, IP, timestamp, response status,
+query/export, anomaly handling). Useful groundwork, but the README and commit message
+must call it "authentication event logging", not the audit-logging pillar.*
+
+One event, `api_authentication.redmine` (precedent: `receive.action_mailer`,
+`mail_handler.rb:50`), emitted at each decision point in `find_current_user` — api-key/PAT,
+OAuth (before `doorkeeper_render_error`), Basic incl. the 2FA refusal and
+must-change-password early returns. Payload: auth method, success/failure_reason
+(`:invalid/:expired/:twofa_required`), user, token type/id (via F1's token-returning
+lookup — no second query), HTTP method/path/IP — **never the presented key or digest**
+(enforced by a negative test; plugins can subscribe to the same event). Subscriber
+`Redmine::ApiAuditLogger` writes one structured line, gated by an opt-in
+`api_audit_logging` flag in `configuration.yml`. DB-backed queryable log + admin UI:
+deferred, README. Pre-auth 403s from F7 are intentionally un-audited (never reach auth).
+
+**Files:** create `lib/redmine/api_audit_logger.rb`, `config/initializers/api_auth_events.rb`
+(subscribe in initializer body, not `to_prepare` — avoids dev-reload double-subscription),
+`test/unit/lib/redmine/api_audit_logger_test.rb`; modify
+`app/controllers/application_controller.rb` (:112-158 + helper near :728),
+`app/models/token.rb` (`find_active_token` / `expired_key?` after :113-126),
+`config/configuration.yml.example` (~:171).
+
+## F7 — Granular endpoint control (optional #4, ~50 min)
+
+Serialized list Setting `disabled_api_endpoints` (default `[]`, keyed by
+`controller_name` — the natural key since `accept_api_auth` registers per controller).
+
+**Enforcement redesigned per codex-review:** gating `accept_api_auth?` alone only
+disables *authentication* — on installs with `login_required=0`, public endpoints would
+keep serving anonymous `.xml/.json`. True endpoint control needs an early guard: a
+`before_action :check_api_endpoint_enabled` placed ahead of authorization in
+`ApplicationController` that renders 403 for any `api_request?` (:723) whose
+`controller_name` is on the disabled list — regardless of whether the action is public.
+(Keep the `accept_api_auth?` conjunct too, so disabled endpoints also drop out of the
+auth negotiation.) Choices enumerated from `ApplicationController.descendants` with an
+`eager_load!` guard for dev mode. Known naming divergences to label-map:
+`/time_entries` → `timelog`, `/memberships` → `members`. Tests must cover the
+anonymous-public-endpoint case explicitly.
+
+**Files:** modify `app/controllers/application_controller.rb` (:654),
+`config/settings.yml` (:336-338), `app/helpers/settings_helper.rb` (near :76),
+`app/views/settings/_api.html.erb` (:4), `config/locales/en.yml` (:492),
+`test/functional/settings_controller_test.rb`, `test/helpers/settings_helper_test.rb`;
+create `test/integration/api_test/disabled_api_endpoints_test.rb` (mirrors
+`disabled_rest_api_test.rb`).
+
+## F8 — CORS (OMITTED per codex-review)
+
+*Cut from the plan: the review judged the contract incomplete for the time budget
+(API-path scoping, `Vary` merging, exact-origin matching semantics on top of the
+preflight handling) and recommended omission. The design below is retained for reference
+only, as the starting point if CORS is ever picked up; it does not count toward any
+slice.*
+
+Custom ~70-line Rack middleware `Redmine::Cors::Middleware` (no new gem — defended
+against rack-cors in the README), inserted at position 0 from
+`config/initializers/cors.rb`. Origins from a flat `cors_allowed_origins` key in
+`configuration.yml` (infra config, no DB in the middleware hot path — the same objection
+class Holger Just raised in #43938; restart-required, no admin UI: stated limits).
+No-op when unconfigured; echoes `Access-Control-Allow-Origin` + `Vary: Origin`;
+short-circuits preflight OPTIONS with 204 (routes define no OPTIONS, so they'd 404);
+**never** emits `Allow-Credentials` — session cookies stay unusable cross-origin, browser
+clients authenticate with a PAT via `X-Redmine-API-Key`. Constant is `Redmine::Cors`
+(zeitwerk: no CORS inflection registered).
+
+**Files:** create `lib/redmine/cors.rb`, `config/initializers/cors.rb`,
+`test/integration/api_test/cors_test.rb` (modeled on `jsonp_test.rb`),
+`test/unit/lib/redmine/cors_test.rb`; modify `config/configuration.yml.example` (~:226).
+
+## F9 — Test & fixture gates (continuous)
+
+- **No `tokens.yml` changes** (binding decision above). No existing test asserts absolute
+  `Token.count` (verified — all use `assert_difference` or `delete_all` first).
+- `db/schema.rb` is gitignored/absent ⇒ after each new migration:
+  `RAILS_ENV=test bundle exec rake db:migrate`.
+- Baseline before coding, then gate each feature on: `test/unit/token_test.rb`,
+  `test/unit/user_test.rb`, `test/functional/my_controller_test.rb` (whole file),
+  `test/integration/api_test/authentication_test.rb`, `disabled_rest_api_test.rb`,
+  `rake test:routing`; finish with full `bundle exec rake test` + `rubocop` on touched files.
+- **At-risk files that gate regressions far from the auth code** (do not edit; watch):
+  `test/functional/issues_custom_fields_visibility_test.rb` (:80/:125 legacy key-param
+  auth), `test/integration/api_test/users_test.rb` (:277-286 api_key exposure),
+  `test/system/api_key_copy_test.rb` (my/account markup; outside `rake test`, needs Chrome).
+- `test_helper.rb:40` globally disables sudo ⇒ sudo coverage only via the
+  `stubs(:enabled?)` pattern in `sudo_mode_test.rb`.
+- The `delete_previous_tokens` eviction no longer applies to PATs (binding decision 9);
+  pin that with a test — creating an 11th PAT must NOT delete the oldest one. (The
+  original interplay — the throttled `updated_on` write mutating the eviction sort key
+  at `token.rb:139` — is thereby defused rather than merely tested.)
+
+## F10 — README (new work item, finalized last)
+
+Owner of every "defend in README" item the features accumulated: hashed-storage break
+from Token plaintext semantics; expired-token purge lifecycle; sudo-mode scoping choice;
+F4 default-on semantics (no admin bypass); F5 unscoped-means-full-access and the
+`authorized_by_oauth?` side effect (hides api_key in `users/show.api.rsb:14`, makes
+switch-user require the admin scope); F6 deferred DB audit table; F7
+anonymous-access limit; admin visibility deferral; rate-limiting (#43881-claimed)
+and key rotation (#44063) non-goals; en.yml-only locales; run/verify instructions.
+Additions from codex-review: state plainly that **legacy API keys remain plaintext,
+non-expiring, and fully privileged** — PATs are an additive improvement until legacy
+keys can be disabled; **discourage the `key=` query parameter** (credentials leak into
+URLs, browser history, and access logs — prefer the `X-Redmine-API-Key` header); note
+the no-cap-per-user decision and the F4 relabeling (global toggle, per-user policy
+deferred); F6 is authentication event logging, not the full audit pillar.
+
+---
+
+## Consolidated file-change matrix
+
+| File | F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 |
+|---|---|---|---|---|---|---|---|---|
+| `app/models/token.rb` | ✏️ | | | | ✏️ | ✏️ | | |
+| `app/models/user.rb` | ✏️ | | | ✏️ | ✏️ | | | |
+| `app/controllers/application_controller.rb` | | 💬 | | | | ✏️ | ✏️ | |
+| `app/controllers/api_tokens_controller.rb` | | | ➕ | 🔒 | ✏️ | | | |
+| `app/views/api_tokens/*` | | | ➕ | | ➕ | | | |
+| `app/views/my/_sidebar.html.erb` | | | ✏️ | | | | | |
+| `app/views/settings/_api.html.erb` | | | | ✏️ | | | ✏️ | |
+| `app/helpers/settings_helper.rb` | | | | | | | ✏️ | |
+| `config/routes.rb` | | | ✏️ | | | | | |
+| `config/settings.yml` | | | | ✏️ | | | ✏️ | |
+| `config/locales/en.yml` | | | ✏️ | ✏️ | ✏️ | | ✏️ | |
+| `config/configuration.yml.example` | | | | | | ✏️ | | ✏️ |
+| `config/initializers/*` (new) | | | | | | ➕ | | ➕ |
+| `lib/redmine/*` (new) | | | | | | ➕ | | ➕ |
+| `db/migrate/*` (new) | ➕➕ | | | | ➕ | | | |
+| `test/unit/token_test.rb` | ✏️ | | | | ✏️ | ✏️ | | |
+| `test/unit/user_test.rb` | ✏️ | ✏️ | | ✏️ | ✏️ | | | |
+| `test/unit/lib/redmine/*` (new) | | | | | | ➕ | | ➕ |
+| `test/functional/api_tokens_controller_test.rb` | | | ➕ | ✏️ | ✏️ | | | |
+| `test/functional/my_controller_test.rb` | | | ✏️ | | | | | |
+| `test/functional/settings_controller_test.rb` | | | | ✏️ | | | ✏️ | |
+| `test/helpers/settings_helper_test.rb` | | | | | | | ✏️ | |
+| `test/integration/api_test/authentication_test.rb` | | ✏️ | | | ✏️ | ✏️ | | |
+| `test/integration/api_test/disabled_rest_api_test.rb` | | ✏️ | | | | | | |
+| `test/integration/api_test/*` (new) | | | | | | | ➕ | ➕ |
+| `test/integration/routing/my_test.rb` | | | ✏️ | | | | | |
+| `test/integration/sudo_mode_test.rb` | | | ✏️ | | | | | |
+
+✏️ modify ➕ create 💬 comment-only 🔒 enforcement point for another feature's gate
+
+**Committed scope for the ~2h guideline: F0 + F1 + F2 + F3 + F10** (the nine feature
+plans total far more than 2h — optionals are cut ruthlessly, exactly as the challenge
+instructs; F5 is the first add-on if time remains, and only once the entire required
+slice is green — per codex-review's execution order. F8 is omitted outright.)
+
+Environment note: codex-review could not run the baseline (shell Ruby 4.0.6 vs the
+Gemfile's `< 3.5` requirement). Already resolved here: Homebrew `ruby@3.4` + Docker
+Postgres are set up and the full baseline suite is green (5479 runs, 0 failures,
+0 errors, 35 expected skips) — see CLAUDE.md for the env vars parallel runs need.
+\n--- .gitignore ---
+/.project
+/.idea
+/.vscode
+/.loadpath
+/.powrc
+/.rvmrc
+/.ruby-version
+/.byebug_history
+/config/additional_environment.rb
+/config/configuration.yml
+/config/database.yml
+/docker-compose.yml
+/codex-review.md
+/config/email.yml
+/config/secrets.yml
+/config/initializers/session_store.rb
+/config/initializers/secret_token.rb
+/coverage
+/db/*.db
+/db/*.sqlite3
+/db/*.sqlite3-*
+/db/schema.rb
+/files/*
+/lib/redmine/scm/adapters/mercurial/redminehelper.pyc
+/lib/redmine/scm/adapters/mercurial/redminehelper.pyo
+/log/*.log*
+/log/mongrel_debug
+/plugins/*
+!/plugins/README
+/public/assets/*
+/public/dispatch.*
+/public/plugin_assets/*
+/themes/*
+!/themes/README
+/tmp/*
+/tmp/cache/*
+/tmp/pdf/*
+/tmp/sessions/*
+/tmp/sockets/*
+/tmp/test/*
+/tmp/thumbnails/*
+/vendor/cache
+*.rbc
+
+/.bundle
+/Gemfile.lock
+/Gemfile.local
+
+/node_modules
+yarn-error.log
+
+exec
+/bin/zsh -lc "printf '%s\\n' '--- application controller context ---' && nl -ba app/controllers/application_controller.rb | sed -n '100,180p' && printf '%s\\n' '\\n--- token model ---' && nl -ba app/models/token.rb | sed -n '1,220p' && printf '%s\\n' '\\n--- user API methods ---' && rg -n \"api_token|find_by_api_key|pat\" app/models/user.rb app/models/token.rb db/migrate test/unit/token_test.rb test/unit/user_test.rb && printf '%s\\n' '\\n--- recent commits ---' && git log --oneline --decorate -8 && printf '%s\\n' '\\n--- untracked sizes/types ---' && ls -lh CLAUDE.md PAT_PLAN.md PAT_REQUIREMENTS.md 'Redmine API authentication_.pdf' && file 'Redmine API authentication_.pdf'" in /Users/ikardanov/Desktop/taxd/redmine
+ exited 127 in 0ms:
+--- application controller context ---
+   100	  end
+   101	
+   102	  def user_setup
+   103	    # Check the settings cache for each request
+   104	    Setting.check_cache
+   105	    # Find the current user
+   106	    User.current = find_current_user
+   107	    logger.info("  Current user: " + (User.current.logged? ? "#{User.current.login} (id=#{User.current.id})" : "anonymous")) if logger
+   108	  end
+   109	
+   110	  # Returns the current user or nil if no user is logged in
+   111	  # and starts a session if needed
+   112	  def find_current_user
+   113	    user = nil
+   114	    unless api_request?
+   115	      if session[:user_id]
+   116	        # existing session
+   117	        user =
+   118	          begin
+   119	            User.active.find(session[:user_id])
+   120	          rescue
+   121	            nil
+   122	          end
+   123	      elsif autologin_user = try_to_autologin
+   124	        user = autologin_user
+   125	      elsif params[:format] == 'atom' && params[:key] && request.get? && accept_atom_auth?
+   126	        # ATOM key authentication does not start a session
+   127	        user = User.find_by_atom_key(params[:key])
+   128	      end
+   129	    end
+   130	    if user.nil? && Setting.rest_api_enabled? && accept_api_auth?
+   131	      if (key = api_key_from_request)
+   132	        # Use API key or personal access token
+   133	        user = User.find_by_api_key(key)
+   134	      elsif access_token = Doorkeeper.authenticate(request)
+   135	        # Oauth
+   136	        if access_token.accessible?
+   137	          user = User.active.find_by_id(access_token.resource_owner_id)
+   138	          user.oauth_scope = access_token.scopes.all.map(&:to_sym)
+   139	        else
+   140	          doorkeeper_render_error
+   141	        end
+   142	      elsif /\ABasic /i.match?(request.authorization.to_s)
+   143	        # HTTP Basic, either username/password or an API key or personal
+   144	        # access token as username with a random password
+   145	        authenticate_with_http_basic do |username, password|
+   146	          user = User.try_to_login(username, password)
+   147	          # Don't allow using username/password when two-factor auth is active
+   148	          if user&.twofa_active?
+   149	            render_error :message => 'HTTP Basic authentication is not allowed. Use API key instead', :status => 401
+   150	            return
+   151	          end
+   152	
+   153	          user ||= User.find_by_api_key(username)
+   154	        end
+   155	        if user && user.must_change_password?
+   156	          render_error :message => 'You must change your password', :status => 403
+   157	          return
+   158	        end
+   159	      end
+   160	      # Switch user if requested by an admin user
+   161	      if user && user.admin? && (username = api_switch_user_from_request)
+   162	        su = User.find_by_login(username)
+   163	        if su && su.active?
+   164	          logger.info("  User switched by: #{user.login} (id=#{user.id})") if logger
+   165	          user = su
+   166	        else
+   167	          render_error :message => 'Invalid X-Redmine-Switch-User header', :status => 412
+   168	        end
+   169	      end
+   170	    end
+   171	    # store current ip address in user object ephemerally
+   172	    user.remote_ip = request.remote_ip if user
+   173	    user
+   174	  end
+   175	
+   176	  def autologin_cookie_name
+   177	    Redmine::Configuration['autologin_cookie_name'].presence || 'autologin'
+   178	  end
+   179	
+   180	  def try_to_autologin
+\n--- token model ---
+     1	# frozen_string_literal: true
+     2	
+     3	# Redmine - project management software
+     4	# Copyright (C) 2006-  Jean-Philippe Lang
+     5	#
+     6	# This program is free software; you can redistribute it and/or
+     7	# modify it under the terms of the GNU General Public License
+     8	# as published by the Free Software Foundation; either version 2
+     9	# of the License, or (at your option) any later version.
+    10	#
+    11	# This program is distributed in the hope that it will be useful,
+    12	# but WITHOUT ANY WARRANTY; without even the implied warranty of
+    13	# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    14	# GNU General Public License for more details.
+    15	#
+    16	# You should have received a copy of the GNU General Public License
+    17	# along with this program; if not, write to the Free Software
+    18	# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+    19	
+    20	class Token < ApplicationRecord
+    21	  belongs_to :user
+    22	  validates_uniqueness_of :value, :case_sensitive => true
+    23	  validates_presence_of :name, :expires_on, :if => lambda {|token| token.action == 'pat'}
+    24	  validates_length_of :name, :maximum => 255
+    25	  validate :validate_expires_on_in_future, :on => :create
+    26	
+    27	  before_create :delete_previous_tokens, :generate_new_token
+    28	
+    29	  cattr_accessor :validity_time
+    30	  self.validity_time = 1.day
+    31	
+    32	  # Plain value of a hashed token, only available on the instance that
+    33	  # generated it
+    34	  attr_reader :plain_value
+    35	
+    36	  class << self
+    37	    attr_reader :actions
+    38	
+    39	    def add_action(name, options)
+    40	      options.assert_valid_keys(:max_instances, :validity_time, :hashed)
+    41	      @actions ||= {}
+    42	      @actions[name.to_s] = options
+    43	    end
+    44	  end
+    45	
+    46	  add_action :api,       max_instances: 1,  validity_time: nil
+    47	  add_action :autologin, max_instances: 10, validity_time: Proc.new {Setting.autologin.to_i.days}
+    48	  add_action :feeds,     max_instances: 1,  validity_time: nil
+    49	  # Personal access tokens: not limited in number (max_instances nil skips
+    50	  # the cleanup of previous tokens), hashed storage, per-token expiration
+    51	  # date instead of a validity time
+    52	  add_action :pat,       max_instances: nil, validity_time: nil, hashed: true
+    53	  add_action :recovery,  max_instances: 1,  validity_time: Proc.new {Token.validity_time}
+    54	  add_action :register,  max_instances: 1,  validity_time: Proc.new {Token.validity_time}
+    55	  add_action :session,   max_instances: 10, validity_time: nil
+    56	  add_action :twofa_backup_code, max_instances: 10, validity_time: nil
+    57	
+    58	  def generate_new_token
+    59	    if hashed?
+    60	      @plain_value = Token.generate_token_value
+    61	      self.value = Token.hash_value(@plain_value)
+    62	    else
+    63	      self.value = Token.generate_token_value
+    64	    end
+    65	  end
+    66	
+    67	  # Return true if token has expired
+    68	  def expired?
+    69	    return true if expires_on.present? && expires_on < Date.current
+    70	
+    71	    validity_time = self.class.invalid_when_created_before(action)
+    72	    validity_time.present? && created_on < validity_time
+    73	  end
+    74	
+    75	  def max_instances
+    76	    Token.actions.has_key?(action) ? Token.actions[action][:max_instances] : 1
+    77	  end
+    78	
+    79	  def hashed?
+    80	    Token.hashed_action?(action)
+    81	  end
+    82	
+    83	  # Records that the token was used, at most once per minute so that a
+    84	  # request does not systematically issue a write
+    85	  def update_last_used
+    86	    if updated_on.nil? || updated_on < 1.minute.ago
+    87	      update_columns(:updated_on => Time.current)
+    88	    end
+    89	  end
+    90	
+    91	  def self.hashed_action?(action)
+    92	    action = action.to_s
+    93	    actions.has_key?(action) && actions[action][:hashed].present?
+    94	  end
+    95	
+    96	  def self.hash_value(value)
+    97	    Digest::SHA256.hexdigest(value.to_s)
+    98	  end
+    99	
+   100	  def self.invalid_when_created_before(action = nil)
+   101	    if Token.actions.has_key?(action)
+   102	      validity_time = Token.actions[action][:validity_time]
+   103	      validity_time = validity_time.call(action) if validity_time.respond_to? :call
+   104	    else
+   105	      validity_time = self.validity_time
+   106	    end
+   107	
+   108	    if validity_time
+   109	      Time.now - validity_time
+   110	    end
+   111	  end
+   112	
+   113	  # Delete all expired tokens
+   114	  def self.destroy_expired
+   115	    t = Token.arel_table
+   116	
+   117	    # Unknown actions have default validity_time
+   118	    condition = t[:action].not_in(self.actions.keys).and(t[:created_on].lt(invalid_when_created_before))
+   119	
+   120	    self.actions.each_key do |action|
+   121	      validity_time = invalid_when_created_before(action)
+   122	
+   123	      # Do not delete tokens, which don't become invalid
+   124	      next if validity_time.nil?
+   125	
+   126	      condition = condition.or(
+   127	        t[:action].eq(action).and(t[:created_on].lt(validity_time))
+   128	      )
+   129	    end
+   130	
+   131	    # Tokens carrying their own expiration date are valid through that date
+   132	    condition = condition.or(
+   133	      t[:expires_on].not_eq(nil).and(t[:expires_on].lt(Date.current))
+   134	    )
+   135	
+   136	    Token.where(condition).delete_all
+   137	  end
+   138	
+   139	  # Returns the token for action and key if the key resolves, the token
+   140	  # has not passed its expiration date and its owner is an active user.
+   141	  # A successful lookup is recorded as token usage.
+   142	  def self.find_active_token(action, key, validity_days=nil)
+   143	    token = find_token(action, key, validity_days)
+   144	    return unless token
+   145	    return if token.expires_on.present? && token.expires_on < Date.current
+   146	    return unless token.user.active?
+   147	
+   148	    token.update_last_used
+   149	    token
+   150	  end
+   151	
+   152	  # Returns the active user who owns the key for the given action
+   153	  def self.find_active_user(action, key, validity_days=nil)
+   154	    find_active_token(action, key, validity_days)&.user
+   155	  end
+   156	
+   157	  # Returns the user who owns the key for the given action
+   158	  def self.find_user(action, key, validity_days=nil)
+   159	    token = find_token(action, key, validity_days)
+   160	    if token
+   161	      token.user
+   162	    end
+   163	  end
+   164	
+   165	  # Returns the token for action and key with an optional
+   166	  # validity duration (in number of days)
+   167	  def self.find_token(action, key, validity_days=nil)
+   168	    action = action.to_s
+   169	    key = key.to_s
+   170	    return nil unless action.present? && /\A[a-z0-9]+\z/i.match?(key)
+   171	
+   172	    # Hashed tokens are looked up by the digest of the presented key
+   173	    lookup_value = hashed_action?(action) ? hash_value(key) : key
+   174	    token = Token.find_by(:action => action, :value => lookup_value)
+   175	    return unless token
+   176	    return unless token.action == action
+   177	    return unless ActiveSupport::SecurityUtils.secure_compare(token.value.to_s, lookup_value)
+   178	    return unless token.user
+   179	    return unless validity_days.nil? || (token.created_on > validity_days.days.ago)
+   180	
+   181	    token
+   182	  end
+   183	
+   184	  def self.generate_token_value
+   185	    Redmine::Utils.random_hex(20)
+   186	  end
+   187	
+   188	  private
+   189	
+   190	  # A token carrying its own expiration date may not be created already
+   191	  # expired
+   192	  def validate_expires_on_in_future
+   193	    if action == 'pat' && expires_on.present? && expires_on <= Date.current
+   194	      errors.add :expires_on, :invalid
+   195	    end
+   196	  end
+   197	
+   198	  # Removes obsolete tokens (same user and action); actions registered
+   199	  # with max_instances nil are not limited
+   200	  def delete_previous_tokens
+   201	    if user && max_instances
+   202	      scope = Token.where(:user_id => user.id, :action => action)
+   203	      if max_instances > 1
+   204	        ids = scope.order(:updated_on => :desc).offset(max_instances - 1).ids
+   205	        if ids.any?
+   206	          Token.delete(ids)
+   207	        end
+   208	      else
+   209	        scope.delete_all
+   210	      end
+   211	    end
+   212	  end
+   213	end
+\n--- user API methods ---
+zsh:1: command not found: rg
+
+exec
+/bin/zsh -lc "printf '%s\\n' '--- user API methods ---' && grep -nE \"api_token|find_by_api_key|pat\" app/models/user.rb app/models/token.rb test/unit/token_test.rb test/unit/user_test.rb | head -200; printf '%s\\n' '\\n--- recent commits ---' && git log --oneline --decorate -12; printf '%s\\n' '\\n--- current branch ---' && git branch --show-current && git status --porcelain=v2; printf '%s\\n' '\\n--- compare token to parent ---' && git log --oneline -- app/models/token.rb | head -10; printf '%s\\n' '\\n--- all untracked sizes/types ---' && ls -lh CLAUDE.md PAT_PLAN.md PAT_REQUIREMENTS.md 'Redmine API authentication_.pdf' && file 'Redmine API authentication_.pdf'; printf '%s\\n' '\\n--- exact diff name status ---' && git diff --name-status && git diff --cached --name-status" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 114ms:
+a4c213550 feat(auth): add personal access token model with hashed storage
+38d950df5 Remove current year from source file copyright headers and update year in footer to 2024 (#40043).
+13aeb797c Use ApplicationRecord instead of ActiveRecord::Base (#38975).
+c8640d7ff Fix RuboCop offense Style/HashEachMethods (#39887).
+92bd67c27 Update copyright year to 2023 (#38141).
+3686b77eb Update copyright year in source files to 2022 (#36379).
+2a564a137 DEPRECATION WARNING: Uniqueness validator will no longer enforce case sensitive comparison in Rails 6.1. (#29914, #32897).
+770a31a78 Use secure_compare to validate keys (#34950).
+3e36b5c45 Update copyright year in source files to 2021 (#33069).
+31a885ef2 remove spaces inside {} of app/models/token.rb
+\n--- all untracked sizes/types ---
+-rw-r--r--  1 ikardanov  staff   5.7K Aug 18 16:33 CLAUDE.md
+-rw-r--r--@ 1 ikardanov  staff    24K Aug 18 16:38 PAT_PLAN.md
+-rw-r--r--  1 ikardanov  staff    14K Aug 18 14:23 PAT_REQUIREMENTS.md
+-rw-------@ 1 ikardanov  staff   4.1M Aug 16 16:03 Redmine API authentication_.pdf
+Redmine API authentication_.pdf: PDF document, version 1.4
+\n--- exact diff name status ---
+M	.gitignore
+M	app/controllers/application_controller.rb
+M	test/integration/api_test/authentication_test.rb
+M	test/integration/api_test/disabled_rest_api_test.rb
+
+exec
+/bin/zsh -lc 'export PATH="/opt/homebrew/opt/ruby@3.4/bin:$PATH"; bundle exec ruby test/integration/api_test/authentication_test.rb && bundle exec ruby test/integration/api_test/disabled_rest_api_test.rb' in /Users/ikardanov/Desktop/taxd/redmine
+ exited 1 in 2491ms:
+`/Users/ikardanov` is not writable.
+Bundler will use `/var/folders/gs/zlshjnxj1fg8ch_tfczbvhm80000gp/T/bundler20260818-24844-sdvgjg24844' as your home directory temporarily.
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:67:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new_client': There is an issue connecting with your hostname: 127.0.0.1. (ActiveRecord::DatabaseConnectionError)
+
+Please check your database configuration and ensure there is a valid connection to your database.
+
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:987:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter#connect'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:999:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter#reconnect'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:676:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#reconnect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:675:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#reconnect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:780:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#verify!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:770:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#verify!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:788:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#connect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:994:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#with_raw_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:993:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#with_raw_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql/database_statements.rb:18:in 'block in ActiveRecord::ConnectionAdapters::PostgreSQL::DatabaseStatements#query'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/notifications/instrumenter.rb:58:in 'ActiveSupport::Notifications::Instrumenter#instrument'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:1141:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#log'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql/database_statements.rb:17:in 'ActiveRecord::ConnectionAdapters::PostgreSQL::DatabaseStatements#query'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/database_statements.rb:110:in 'ActiveRecord::ConnectionAdapters::DatabaseStatements#query_values'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/schema_statements.rb:35:in 'ActiveRecord::ConnectionAdapters::SchemaStatements#data_sources'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:430:in 'block in ActiveRecord::ConnectionAdapters::SchemaCache#tables_to_cache'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/connection_pool.rb:431:in 'ActiveRecord::ConnectionAdapters::ConnectionPool#with_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:429:in 'ActiveRecord::ConnectionAdapters::SchemaCache#tables_to_cache'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:313:in 'ActiveRecord::ConnectionAdapters::SchemaCache#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:38:in 'ActiveRecord::ConnectionAdapters::SchemaReflection#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:182:in 'ActiveRecord::ConnectionAdapters::BoundSchemaReflection#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/internal_metadata.rb:108:in 'ActiveRecord::InternalMetadata#table_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:399:in 'block in ActiveRecord::Tasks::DatabaseTasks#schema_up_to_date?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:565:in 'ActiveRecord::Tasks::DatabaseTasks#with_temporary_pool'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:396:in 'ActiveRecord::Tasks::DatabaseTasks#schema_up_to_date?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:763:in 'block in ActiveRecord::Migration.any_schema_needs_update?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:762:in 'Array#all?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:762:in 'ActiveRecord::Migration.any_schema_needs_update?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:717:in 'ActiveRecord::Migration.load_schema_if_pending!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:732:in 'block in ActiveRecord::Migration.maintain_test_schema!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:1034:in 'ActiveRecord::Migration#suppress_messages'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:737:in 'ActiveRecord::Migration.method_missing'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:732:in 'ActiveRecord::Migration.maintain_test_schema!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/railties-7.2.3/lib/rails/testing/maintain_test_schema.rb:5:in '<top (required)>'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'Kernel.require'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'block (2 levels) in Kernel#replace_require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/zeitwerk-2.8.3/lib/zeitwerk/core_ext/kernel.rb:34:in 'Kernel#require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/railties-7.2.3/lib/rails/test_help.rb:13:in '<top (required)>'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'Kernel.require'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'block (2 levels) in Kernel#replace_require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/zeitwerk-2.8.3/lib/zeitwerk/core_ext/kernel.rb:34:in 'Kernel#require'
+	from /Users/ikardanov/Desktop/taxd/redmine/test/test_helper.rb:31:in '<top (required)>'
+	from test/integration/api_test/authentication_test.rb:20:in 'Kernel#require_relative'
+	from test/integration/api_test/authentication_test.rb:20:in '<main>'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/pg-1.5.9/lib/pg/connection.rb:837:in 'PG::Connection.connect_start': connection to server at "127.0.0.1", port 47948 failed: Operation not permitted (PG::ConnectionBad)
+	Is the server running on that host and accepting TCP/IP connections?
+
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/pg-1.5.9/lib/pg/connection.rb:837:in 'PG::Connection.connect_to_hosts'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/pg-1.5.9/lib/pg/connection.rb:772:in 'PG::Connection.new'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/pg-1.5.9/lib/pg.rb:63:in 'PG.connect'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:58:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new_client'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:987:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter#connect'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql_adapter.rb:999:in 'ActiveRecord::ConnectionAdapters::PostgreSQLAdapter#reconnect'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:676:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#reconnect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:675:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#reconnect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:780:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#verify!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:770:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#verify!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:788:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#connect!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:994:in 'block in ActiveRecord::ConnectionAdapters::AbstractAdapter#with_raw_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/concurrency/null_lock.rb:9:in 'ActiveSupport::Concurrency::NullLock#synchronize'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:993:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#with_raw_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql/database_statements.rb:18:in 'block in ActiveRecord::ConnectionAdapters::PostgreSQL::DatabaseStatements#query'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activesupport-7.2.3/lib/active_support/notifications/instrumenter.rb:58:in 'ActiveSupport::Notifications::Instrumenter#instrument'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract_adapter.rb:1141:in 'ActiveRecord::ConnectionAdapters::AbstractAdapter#log'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/postgresql/database_statements.rb:17:in 'ActiveRecord::ConnectionAdapters::PostgreSQL::DatabaseStatements#query'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/database_statements.rb:110:in 'ActiveRecord::ConnectionAdapters::DatabaseStatements#query_values'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/schema_statements.rb:35:in 'ActiveRecord::ConnectionAdapters::SchemaStatements#data_sources'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:430:in 'block in ActiveRecord::ConnectionAdapters::SchemaCache#tables_to_cache'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/abstract/connection_pool.rb:431:in 'ActiveRecord::ConnectionAdapters::ConnectionPool#with_connection'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:429:in 'ActiveRecord::ConnectionAdapters::SchemaCache#tables_to_cache'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:313:in 'ActiveRecord::ConnectionAdapters::SchemaCache#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:38:in 'ActiveRecord::ConnectionAdapters::SchemaReflection#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/connection_adapters/schema_cache.rb:182:in 'ActiveRecord::ConnectionAdapters::BoundSchemaReflection#data_source_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/internal_metadata.rb:108:in 'ActiveRecord::InternalMetadata#table_exists?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:399:in 'block in ActiveRecord::Tasks::DatabaseTasks#schema_up_to_date?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:565:in 'ActiveRecord::Tasks::DatabaseTasks#with_temporary_pool'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/tasks/database_tasks.rb:396:in 'ActiveRecord::Tasks::DatabaseTasks#schema_up_to_date?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:763:in 'block in ActiveRecord::Migration.any_schema_needs_update?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:762:in 'Array#all?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:762:in 'ActiveRecord::Migration.any_schema_needs_update?'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:717:in 'ActiveRecord::Migration.load_schema_if_pending!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:732:in 'block in ActiveRecord::Migration.maintain_test_schema!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:1034:in 'ActiveRecord::Migration#suppress_messages'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:737:in 'ActiveRecord::Migration.method_missing'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/activerecord-7.2.3/lib/active_record/migration.rb:732:in 'ActiveRecord::Migration.maintain_test_schema!'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/railties-7.2.3/lib/rails/testing/maintain_test_schema.rb:5:in '<top (required)>'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'Kernel.require'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'block (2 levels) in Kernel#replace_require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/zeitwerk-2.8.3/lib/zeitwerk/core_ext/kernel.rb:34:in 'Kernel#require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/railties-7.2.3/lib/rails/test_help.rb:13:in '<top (required)>'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'Kernel.require'
+	from /opt/homebrew/Cellar/ruby@3.4/3.4.10/lib/ruby/3.4.0/bundled_gems.rb:82:in 'block (2 levels) in Kernel#replace_require'
+	from /opt/homebrew/lib/ruby/gems/3.4.0/gems/zeitwerk-2.8.3/lib/zeitwerk/core_ext/kernel.rb:34:in 'Kernel#require'
+	from /Users/ikardanov/Desktop/taxd/redmine/test/test_helper.rb:31:in '<top (required)>'
+	from test/integration/api_test/authentication_test.rb:20:in 'Kernel#require_relative'
+	from test/integration/api_test/authentication_test.rb:20:in '<main>'
+
+exec
+/bin/zsh -lc 'grep -R "def generate!" -n test app lib | head -20 && grep -R "module.*ObjectHelpers'"\\|User.generate\" -n test/object_helpers.rb test/test_helper.rb test | head -80 && printf '\\n--- auth test full ---\\n' && nl -ba test/integration/api_test/authentication_test.rb | sed -n '1,270p' && printf '\\n--- disabled test full ---\\n' && nl -ba test/integration/api_test/disabled_rest_api_test.rb | sed -n '1,130p' && printf '\\n--- credentials helper ---\\n' && grep -R \"def credentials\" -n test lib app | head -20 && printf '\\n--- User generator ---\\n' && grep -R \"def self.generate\" -n test app/models | grep -i user | head -20" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 392ms:
+test/object_helpers.rb:3:module ObjectHelpers
+test/object_helpers.rb:4:  def User.generate!(attributes={})
+test/object_helpers.rb:272:module TrackerObjectHelpers
+test/object_helpers.rb:293:module IssueObjectHelpers
+test/unit/custom_field_test.rb:305:    admin = User.generate! {|user| user.admin = true}
+test/unit/custom_field_test.rb:325:    user = User.generate!
+test/unit/issue_import_test.rb:365:    user = User.generate!(:language => 'fr')
+test/unit/issue_import_test.rb:425:    user = User.generate!(:language => 'ja')
+test/unit/issue_import_test.rb:443:    user = User.generate!(:language => 'ja')
+test/unit/mailer_test.rb:735:    user1 = User.generate!
+test/unit/mailer_test.rb:736:    user2 = User.generate!
+test/unit/project_test.rb:1015:    user_with_membership_notification = User.generate!(:mail_notification => 'selected')
+test/unit/project_test.rb:1019:    all_events_user = User.generate!(:mail_notification => 'all')
+test/unit/project_test.rb:1022:    no_events_user = User.generate!(:mail_notification => 'none')
+test/unit/project_test.rb:1025:    only_my_events_user = User.generate!(:mail_notification => 'only_my_events')
+test/unit/project_test.rb:1028:    only_assigned_user = User.generate!(:mail_notification => 'only_assigned')
+test/unit/project_test.rb:1031:    only_owned_user = User.generate!(:mail_notification => 'only_owner')
+test/unit/tracker_test.rb:41:    user = User.generate!
+test/unit/issue_test.rb:348:    user = User.generate!
+test/unit/issue_test.rb:359:    user = User.generate!
+test/unit/issue_test.rb:407:    user = User.generate!
+test/unit/issue_test.rb:438:    user = User.generate!
+test/unit/issue_test.rb:486:    user = User.generate!
+test/unit/issue_test.rb:534:    user = User.generate!
+test/unit/issue_test.rb:542:    user = User.generate!
+test/unit/issue_test.rb:1212:    user = User.generate!
+test/unit/issue_test.rb:1225:    user = User.generate!
+test/unit/issue_test.rb:1301:    user = User.generate!
+test/unit/issue_test.rb:1323:    user = User.generate!
+test/unit/issue_test.rb:1341:    user = User.generate!
+test/unit/issue_test.rb:1840:    user = User.generate!
+test/unit/issue_test.rb:1851:    user = User.generate!
+test/unit/issue_test.rb:1862:    user = User.generate!
+test/unit/issue_test.rb:1877:    user = User.generate!
+test/unit/issue_test.rb:1892:    user = User.generate!
+test/unit/issue_test.rb:1913:    user = User.generate!
+test/unit/issue_test.rb:2065:    user = User.generate!
+test/unit/issue_test.rb:2175:    group_member = User.generate!
+test/unit/issue_test.rb:2682:    non_project_member = User.generate!
+test/unit/issue_test.rb:2695:    user = User.generate!
+test/unit/issue_test.rb:2703:    user = User.generate!
+test/unit/issue_test.rb:3093:    issue = Issue.generate!(:author => User.generate!(:mail_notification => 'only_my_events'))
+test/unit/issue_test.rb:3099:    user = User.generate!
+test/unit/issue_test.rb:3107:    issue = Issue.generate!(:author => User.generate!)
+test/unit/issue_test.rb:3113:    issue = Issue.generate!(:author => User.generate!)
+test/unit/issue_test.rb:3119:    user = User.generate!
+test/unit/issue_test.rb:3127:    user = User.generate!
+test/unit/issue_test.rb:3149:    user = User.generate!
+test/unit/issue_test.rb:3199:    user = User.generate!
+test/unit/reaction_test.rb:95:    current_user = User.generate!
+test/unit/reaction_test.rb:97:    non_visible_user = User.generate!
+test/unit/time_entry_test.rb:30:    user = User.generate!
+test/unit/time_entry_test.rb:46:    user = User.generate!
+test/unit/mail_handler_test.rb:277:    user = User.generate!(:firstname => 'Foo Bar', :lastname => 'Foo Baz')
+test/unit/watcher_test.rb:78:    user = User.generate!
+test/unit/lib/redmine/field_format/user_field_format_test.rb:37:    user = User.generate!
+test/unit/lib/redmine/field_format/user_field_format_test.rb:52:    user = User.generate!
+test/unit/lib/redmine/reaction_test.rb:58:    current_user = User.current = User.generate!
+test/unit/lib/redmine/reaction_test.rb:60:    non_visible_user = User.generate!
+test/unit/lib/redmine/acts/mentionable_test.rb:33:    user = User.generate!(login: "foo@example.net")
+test/unit/lib/redmine/acts/mentionable_test.rb:68:    user = User.generate!
+test/unit/query_test.rb:964:    user = User.generate!
+test/unit/query_test.rb:988:    user = User.generate!
+test/unit/query_test.rb:1160:    user = User.generate!
+test/unit/query_test.rb:1177:    user = User.generate!
+test/unit/query_test.rb:1192:    user = User.generate!
+test/unit/query_test.rb:1206:    user = User.generate!
+test/unit/query_test.rb:1220:    user1 = User.generate!
+test/unit/query_test.rb:1221:    user2 = User.generate!
+test/unit/query_test.rb:2025:    user = User.generate!
+test/unit/query_test.rb:2049:    user = User.generate!
+test/unit/query_test.rb:2806:    user1 = User.generate!
+test/unit/query_test.rb:2807:    user2 = User.generate!
+test/unit/query_test.rb:2909:    @user_in_group = User.generate!
+test/unit/query_test.rb:2910:    @second_user_in_group = User.generate!
+test/unit/query_test.rb:2911:    @user_in_group2 = User.generate!
+test/unit/query_test.rb:2912:    @user_not_in_group = User.generate!
+test/unit/query_test.rb:2966:    @manager = User.generate!
+test/unit/query_test.rb:2967:    @developer = User.generate!
+test/unit/query_test.rb:2968:    @boss = User.generate!
+
+--- auth test full ---
+     1	# frozen_string_literal: true
+     2	
+     3	# Redmine - project management software
+     4	# Copyright (C) 2006-  Jean-Philippe Lang
+     5	#
+     6	# This program is free software; you can redistribute it and/or
+     7	# modify it under the terms of the GNU General Public License
+     8	# as published by the Free Software Foundation; either version 2
+     9	# of the License, or (at your option) any later version.
+    10	#
+    11	# This program is distributed in the hope that it will be useful,
+    12	# but WITHOUT ANY WARRANTY; without even the implied warranty of
+    13	# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    14	# GNU General Public License for more details.
+    15	#
+    16	# You should have received a copy of the GNU General Public License
+    17	# along with this program; if not, write to the Free Software
+    18	# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+    19	
+    20	require_relative '../../test_helper'
+    21	
+    22	class Redmine::ApiTest::AuthenticationTest < Redmine::ApiTest::Base
+    23	  def teardown
+    24	    User.current = nil
+    25	  end
+    26	
+    27	  def test_api_should_deny_without_credentials
+    28	    get '/users/current.xml'
+    29	    assert_response :unauthorized
+    30	    assert response.headers.has_key?('WWW-Authenticate')
+    31	  end
+    32	
+    33	  def test_api_should_accept_http_basic_auth_using_username_and_password
+    34	    user = User.generate! do |user|
+    35	      user.password = 'my_password'
+    36	    end
+    37	    get '/users/current.xml', :headers => credentials(user.login, 'my_password')
+    38	    assert_response :ok
+    39	  end
+    40	
+    41	  def test_api_should_deny_http_basic_auth_using_username_and_wrong_password
+    42	    user = User.generate! do |user|
+    43	      user.password = 'my_password'
+    44	    end
+    45	    get '/users/current.xml', :headers => credentials(user.login, 'wrong_password')
+    46	    assert_response :unauthorized
+    47	  end
+    48	
+    49	  def test_api_should_deny_http_basic_auth_if_twofa_is_active
+    50	    user = User.generate! do |user|
+    51	      user.password = 'my_password'
+    52	      user.update(twofa_scheme: 'totp')
+    53	    end
+    54	    get '/users/current.xml', :headers => credentials(user.login, 'my_password')
+    55	    assert_response :unauthorized
+    56	  end
+    57	
+    58	  def test_api_should_accept_http_basic_auth_using_api_key
+    59	    user = User.generate!
+    60	    token = Token.create!(:user => user, :action => 'api')
+    61	    get '/users/current.xml', :headers => credentials(token.value, 'X')
+    62	    assert_response :ok
+    63	  end
+    64	
+    65	  def test_api_should_deny_http_basic_auth_using_wrong_api_key
+    66	    user = User.generate!
+    67	    token = Token.create!(:user => user, :action => 'feeds') # not the API key
+    68	    get '/users/current.xml', :headers => credentials(token.value, 'X')
+    69	    assert_response :unauthorized
+    70	  end
+    71	
+    72	  def test_api_should_accept_auth_using_api_key_as_parameter
+    73	    user = User.generate!
+    74	    token = Token.create!(:user => user, :action => 'api')
+    75	    get "/users/current.xml?key=#{token.value}"
+    76	    assert_response :ok
+    77	  end
+    78	
+    79	  def test_api_should_deny_auth_using_wrong_api_key_as_parameter
+    80	    user = User.generate!
+    81	    token = Token.create!(:user => user, :action => 'feeds') # not the API key
+    82	    get "/users/current.xml?key=#{token.value}"
+    83	    assert_response :unauthorized
+    84	  end
+    85	
+    86	  def test_api_should_accept_auth_using_api_key_as_request_header
+    87	    user = User.generate!
+    88	    token = Token.create!(:user => user, :action => 'api')
+    89	    get "/users/current.xml", :headers => {'X-Redmine-API-Key' => token.value.to_s}
+    90	    assert_response :ok
+    91	  end
+    92	
+    93	  def test_api_should_deny_auth_using_wrong_api_key_as_request_header
+    94	    user = User.generate!
+    95	    token = Token.create!(:user => user, :action => 'feeds') # not the API key
+    96	    get "/users/current.xml", :headers => {'X-Redmine-API-Key' => token.value.to_s}
+    97	    assert_response :unauthorized
+    98	  end
+    99	
+   100	  def test_api_should_trigger_basic_http_auth_with_basic_authorization_header
+   101	    ApplicationController.any_instance.expects(:authenticate_with_http_basic).once
+   102	    get '/users/current.xml', :headers => credentials('jsmith')
+   103	    assert_response :unauthorized
+   104	  end
+   105	
+   106	  def test_api_should_not_trigger_basic_http_auth_with_non_basic_authorization_header
+   107	    ApplicationController.any_instance.expects(:authenticate_with_http_basic).never
+   108	    get '/users/current.xml', :headers => {'HTTP_AUTHORIZATION' => 'Digest foo bar'}
+   109	    assert_response :unauthorized
+   110	  end
+   111	
+   112	  def test_invalid_utf8_credentials_should_not_trigger_an_error
+   113	    invalid_utf8 = "\x82"
+   114	    assert !invalid_utf8.valid_encoding?
+   115	    assert_nothing_raised do
+   116	      get '/users/current.xml', :headers => credentials(invalid_utf8, "foo")
+   117	    end
+   118	  end
+   119	
+   120	  def test_api_request_should_not_use_user_session
+   121	    log_user('jsmith', 'jsmith')
+   122	
+   123	    get '/users/current'
+   124	    assert_response :success
+   125	
+   126	    get '/users/current.json'
+   127	    assert_response :unauthorized
+   128	  end
+   129	
+   130	  # TODO: check why this test does not use the API endpoint
+   131	  def test_api_should_accept_switch_user_header_for_admin_user
+   132	    user = User.find(1)
+   133	    su = User.find(4)
+   134	
+   135	    get '/users/current', :headers => {'X-Redmine-API-Key' => user.api_key, 'X-Redmine-Switch-User' => su.login}
+   136	    assert_response :success
+   137	    assert_select 'h2', :text => "#{su.initials} #{su.name}"
+   138	  end
+   139	
+   140	  # TODO: check why this test does not use the API endpoint
+   141	  def test_api_should_respond_with_412_when_trying_to_switch_to_a_invalid_user
+   142	    get '/users/current', :headers => {'X-Redmine-API-Key' => User.find(1).api_key, 'X-Redmine-Switch-User' => 'foobar'}
+   143	    assert_response :precondition_failed
+   144	  end
+   145	
+   146	  # TODO: check why this test does not use the API endpoint
+   147	  def test_api_should_respond_with_412_when_trying_to_switch_to_a_locked_user
+   148	    user = User.find(5)
+   149	    assert user.locked?
+   150	
+   151	    get '/users/current', :headers => {'X-Redmine-API-Key' => User.find(1).api_key, 'X-Redmine-Switch-User' => user.login}
+   152	    assert_response :precondition_failed
+   153	  end
+   154	
+   155	  # TODO: check why this test does not use the API endpoint
+   156	  def test_api_should_not_accept_switch_user_header_for_non_admin_user
+   157	    user = User.find(2)
+   158	    su = User.find(4)
+   159	
+   160	    get '/users/current', :headers => {'X-Redmine-API-Key' => user.api_key, 'X-Redmine-Switch-User' => su.login}
+   161	    assert_response :success
+   162	    assert_select 'h2', :text => "#{user.initials} #{user.name}"
+   163	  end
+   164	
+   165	  def test_api_should_accept_http_basic_auth_using_personal_access_token
+   166	    user = User.generate!
+   167	    token = generate_pat(user)
+   168	    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+   169	    assert_response :ok
+   170	  end
+   171	
+   172	  def test_api_should_accept_auth_using_personal_access_token_as_parameter
+   173	    user = User.generate!
+   174	    token = generate_pat(user)
+   175	    get "/users/current.xml?key=#{token.plain_value}"
+   176	    assert_response :ok
+   177	  end
+   178	
+   179	  def test_api_should_accept_auth_using_personal_access_token_as_request_header
+   180	    user = User.generate!
+   181	    token = generate_pat(user)
+   182	    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+   183	    assert_response :ok
+   184	  end
+   185	
+   186	  def test_api_should_deny_auth_using_expired_personal_access_token
+   187	    user = User.generate!
+   188	    token = generate_pat(user)
+   189	    token.update_column(:expires_on, Date.yesterday)
+   190	
+   191	    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+   192	    assert_response :unauthorized
+   193	    assert response.headers.has_key?('WWW-Authenticate')
+   194	  end
+   195	
+   196	  def test_api_should_deny_auth_using_revoked_personal_access_token
+   197	    user = User.generate!
+   198	    token = generate_pat(user)
+   199	    key = token.plain_value
+   200	    token.destroy
+   201	
+   202	    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => key}
+   203	    assert_response :unauthorized
+   204	  end
+   205	
+   206	  def test_api_should_deny_auth_using_personal_access_token_digest
+   207	    user = User.generate!
+   208	    token = generate_pat(user)
+   209	    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.value.to_s}
+   210	    assert_response :unauthorized
+   211	  end
+   212	
+   213	  def test_api_should_accept_personal_access_token_when_twofa_is_active
+   214	    user = User.generate! do |u|
+   215	      u.password = 'my_password'
+   216	      u.update(twofa_scheme: 'totp')
+   217	    end
+   218	    token = generate_pat(user)
+   219	
+   220	    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+   221	    assert_response :ok
+   222	
+   223	    get '/users/current.xml', :headers => credentials(user.login, 'my_password')
+   224	    assert_response :unauthorized
+   225	  end
+   226	
+   227	  def test_api_should_accept_switch_user_header_with_admin_personal_access_token
+   228	    token = generate_pat(User.find(1))
+   229	    su = User.find(4)
+   230	
+   231	    get '/users/current', :headers => {'X-Redmine-API-Key' => token.plain_value, 'X-Redmine-Switch-User' => su.login}
+   232	    assert_response :success
+   233	    assert_select 'h2', :text => "#{su.initials} #{su.name}"
+   234	  end
+   235	
+   236	  private
+   237	
+   238	  def generate_pat(user)
+   239	    Token.create!(:user => user, :action => 'pat', :name => 'Test',
+   240	                  :expires_on => 1.month.from_now.to_date)
+   241	  end
+   242	end
+
+--- disabled test full ---
+     1	# frozen_string_literal: true
+     2	
+     3	# Redmine - project management software
+     4	# Copyright (C) 2006-  Jean-Philippe Lang
+     5	#
+     6	# This program is free software; you can redistribute it and/or
+     7	# modify it under the terms of the GNU General Public License
+     8	# as published by the Free Software Foundation; either version 2
+     9	# of the License, or (at your option) any later version.
+    10	#
+    11	# This program is distributed in the hope that it will be useful,
+    12	# but WITHOUT ANY WARRANTY; without even the implied warranty of
+    13	# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    14	# GNU General Public License for more details.
+    15	#
+    16	# You should have received a copy of the GNU General Public License
+    17	# along with this program; if not, write to the Free Software
+    18	# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+    19	
+    20	require_relative '../../test_helper'
+    21	
+    22	class Redmine::ApiTest::DisabledRestApiTest < Redmine::ApiTest::Base
+    23	  def setup
+    24	    Setting.rest_api_enabled = '0'
+    25	    Setting.login_required = '1'
+    26	  end
+    27	
+    28	  def teardown
+    29	    Setting.rest_api_enabled = '1'
+    30	    Setting.login_required = '0'
+    31	  end
+    32	
+    33	  def test_with_a_valid_api_token
+    34	    @user = User.generate!
+    35	    @token = Token.create!(:user => @user, :action => 'api')
+    36	
+    37	    get "/news.xml?key=#{@token.value}"
+    38	    assert_response :forbidden
+    39	
+    40	    get "/news.json?key=#{@token.value}"
+    41	    assert_response :forbidden
+    42	  end
+    43	
+    44	  def test_with_valid_username_password_http_authentication
+    45	    @user = User.generate! do |user|
+    46	      user.password = 'my_password'
+    47	    end
+    48	
+    49	    get "/news.xml", :headers => credentials(@user.login, 'my_password')
+    50	    assert_response :forbidden
+    51	
+    52	    get "/news.json", :headers => credentials(@user.login, 'my_password')
+    53	    assert_response :forbidden
+    54	  end
+    55	
+    56	  def test_with_valid_token_http_authentication
+    57	    @user = User.generate!
+    58	    @token = Token.create!(:user => @user, :action => 'api')
+    59	
+    60	    get "/news.xml", :headers => credentials(@token.value, 'X')
+    61	    assert_response :forbidden
+    62	
+    63	    get "/news.json", :headers => credentials(@token.value, 'X')
+    64	    assert_response :forbidden
+    65	  end
+    66	
+    67	  def test_with_a_valid_personal_access_token
+    68	    @user = User.generate!
+    69	    @token = Token.create!(:user => @user, :action => 'pat', :name => 'Test',
+    70	                           :expires_on => 1.month.from_now.to_date)
+    71	
+    72	    get "/news.xml?key=#{@token.plain_value}"
+    73	    assert_response :forbidden
+    74	
+    75	    get "/news.json?key=#{@token.plain_value}"
+    76	    assert_response :forbidden
+    77	  end
+    78	end
+
+--- credentials helper ---
+test/test_helper.rb:428:    def credentials(user, password=nil)
+lib/redmine/scm/adapters/subversion_adapter.rb:278:        def credentials_string
+
+--- User generator ---
+
+exec
+/bin/zsh -lc "nl -ba test/object_helpers.rb | sed -n '1,45p'; nl -ba test/test_helper.rb | sed -n '410,445p'; git diff --check; export PATH=\"/opt/homebrew/opt/ruby@3.4/bin:"'$PATH"; bundle exec rubocop app/controllers/application_controller.rb test/integration/api_test/authentication_test.rb test/integration/api_test/disabled_rest_api_test.rb' in /Users/ikardanov/Desktop/taxd/redmine
+ exited 2 in 1340ms:
+Operation not permitted @ rb_sysopen - /Users/ikardanov/.cache/rubocop_cache/e2afbaf3897e7c16a89c35faf59c06ba8fe823f7/57b2c6a2f87698869496fc60b9b39604cbe01475/60f7d713e90af8d12809b1012b43f47f4faf5346_129617283
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/result_cache.rb:129:in 'File#initialize'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/result_cache.rb:129:in 'IO.open'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/result_cache.rb:129:in 'RuboCop::ResultCache#save'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:272:in 'RuboCop::Runner#save_in_cache'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:193:in 'RuboCop::Runner#file_offense_cache'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:166:in 'RuboCop::Runner#file_offenses'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:99:in 'block in RuboCop::Runner#warm_cache'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:661:in 'Parallel.call_with_index'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:631:in 'Parallel.process_incoming_jobs'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:611:in 'block in Parallel.worker'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:602:in 'Process.fork'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:602:in 'Parallel.worker'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:593:in 'block in Parallel.create_workers'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:592:in 'Array#each'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:592:in 'Enumerable#each_with_index'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:592:in 'Parallel.create_workers'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:531:in 'Parallel.work_in_processes'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:302:in 'Parallel.map'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/parallel-1.28.0/lib/parallel.rb:246:in 'Parallel.each'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:99:in 'RuboCop::Runner#warm_cache'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/runner.rb:72:in 'RuboCop::Runner#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/command/execute_runner.rb:26:in 'block in RuboCop::CLI::Command::ExecuteRunner#execute_runner'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/command/execute_runner.rb:52:in 'RuboCop::CLI::Command::ExecuteRunner#with_redirect'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/command/execute_runner.rb:25:in 'RuboCop::CLI::Command::ExecuteRunner#execute_runner'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/command/execute_runner.rb:17:in 'RuboCop::CLI::Command::ExecuteRunner#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/command.rb:11:in 'RuboCop::CLI::Command.run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli/environment.rb:18:in 'RuboCop::CLI::Environment#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli.rb:122:in 'RuboCop::CLI#run_command'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli.rb:129:in 'RuboCop::CLI#execute_runners'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli.rb:51:in 'block in RuboCop::CLI#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli.rb:81:in 'RuboCop::CLI#profile_if_needed'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/lib/rubocop/cli.rb:43:in 'RuboCop::CLI#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/rubocop-1.76.2/exe/rubocop:19:in '<top (required)>'
+/opt/homebrew/lib/ruby/gems/3.4.0/bin/rubocop:25:in 'Kernel#load'
+/opt/homebrew/lib/ruby/gems/3.4.0/bin/rubocop:25:in '<top (required)>'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli/exec.rb:59:in 'Kernel.load'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli/exec.rb:59:in 'Bundler::CLI::Exec#kernel_load'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli/exec.rb:23:in 'Bundler::CLI::Exec#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli.rb:452:in 'Bundler::CLI#exec'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/vendor/thor/lib/thor/command.rb:28:in 'Bundler::Thor::Command#run'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/vendor/thor/lib/thor/invocation.rb:127:in 'Bundler::Thor::Invocation#invoke_command'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/vendor/thor/lib/thor.rb:538:in 'Bundler::Thor.dispatch'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli.rb:35:in 'Bundler::CLI.dispatch'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/vendor/thor/lib/thor/base.rb:584:in 'Bundler::Thor::Base::ClassMethods#start'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/cli.rb:29:in 'Bundler::CLI.start'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/exe/bundle:28:in 'block in <top (required)>'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/lib/bundler/friendly_errors.rb:117:in 'Bundler.with_friendly_errors'
+/opt/homebrew/lib/ruby/gems/3.4.0/gems/bundler-2.6.9/exe/bundle:20:in '<top (required)>'
+/opt/homebrew/opt/ruby@3.4/bin/bundle:25:in 'Kernel#load'
+/opt/homebrew/opt/ruby@3.4/bin/bundle:25:in '<main>'
+
+exec
+/bin/zsh -lc "cat config/database.yml; grep -n \"sqlite3\" Gemfile; ls db/migrate | tail -10; git show --stat --oneline HEAD; git show --format=fuller --no-ext-diff --find-renames HEAD -- app/models/token.rb app/models/user.rb db/migrate test/unit/token_test.rb test/unit/user_test.rb | sed -n '1,260p'" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 0ms:
+# PostgreSQL running in Docker (see docker-compose.yml, port 47948 on the host).
+# Line indentation must be 2 spaces (no tabs).
+
+production:
+  adapter: postgresql
+  database: redmine
+  host: 127.0.0.1
+  port: 47948
+  username: redmine
+  password: "redmine"
+
+development:
+  adapter: postgresql
+  database: redmine_development
+  host: 127.0.0.1
+  port: 47948
+  username: redmine
+  password: "redmine"
+
+# Warning: The database defined as "test" will be erased and
+# re-generated from your development database when you run "rake".
+# Do not set this db to the same as development or production.
+test:
+  adapter: postgresql
+  database: redmine_test
+  host: 127.0.0.1
+  port: 47948
+  username: redmine
+  password: "redmine"
+81:      when /sqlite3/
+82:        gem 'sqlite3', '~> 2.5.0'
+20241026031710_update_orphaned_journal_updated_by_id_to_anonymous.rb
+20241103150135_change_settings_value_limit.rb
+20241103184550_change_builtin_roles_user_visibility.rb
+20241213003659_add_unique_index_to_projects_identifier.rb
+20250423065135_create_reactions.rb
+20250530185658_ensure_wiki_tablesort_setting_is_stored_in_db.rb
+20250611092155_create_doorkeeper_tables.rb
+20250611092227_enable_pkce.rb
+20260818000001_change_tokens_value_limit.rb
+20260818000002_add_tokens_name_and_expires_on.rb
+a4c213550 feat(auth): add personal access token model with hashed storage
+ app/models/token.rb                                |  85 +++++++++++++--
+ app/models/user.rb                                 |   6 +-
+ .../20260818000001_change_tokens_value_limit.rb    |  11 ++
+ ...0260818000002_add_tokens_name_and_expires_on.rb |   8 ++
+ test/unit/token_test.rb                            | 116 +++++++++++++++++++++
+ test/unit/user_test.rb                             |  43 ++++++++
+ 6 files changed, 258 insertions(+), 11 deletions(-)
+commit a4c213550387db15e894bcd1ac6c9309c2a871ee
+Author:     KardanovIR <kardinal3094@gmail.com>
+AuthorDate: Tue Aug 18 21:29:44 2026 +0400
+Commit:     KardanovIR <kardinal3094@gmail.com>
+CommitDate: Tue Aug 18 21:29:44 2026 +0400
+
+    feat(auth): add personal access token model with hashed storage
+    
+    - Register a 'pat' Token action storing SHA-256 digests, with the
+      plaintext exposed exactly once at creation time
+    - Require a name and a strictly future expiration date; tokens stay
+      valid through their expiration date and are purged afterwards
+    - Add find_active_token as the single lookup enforcing expiry and
+      owner status, recording usage at most once per minute
+    - Resolve API keys against legacy tokens first, then PATs, in
+      User.find_by_api_key so all auth paths gain PAT support
+    - Exempt PATs from the previous-token cleanup so creating a new
+      token never silently revokes an existing integration
+    - Widen tokens.value to 64 chars; rollback deletes PAT rows before
+      narrowing
+    
+    Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_01Gkj4q73hoqRZNBBrEZnMu9
+
+diff --git a/app/models/token.rb b/app/models/token.rb
+index b98c6dbf3..8779b0b03 100644
+--- a/app/models/token.rb
++++ b/app/models/token.rb
+@@ -20,17 +20,24 @@
+ class Token < ApplicationRecord
+   belongs_to :user
+   validates_uniqueness_of :value, :case_sensitive => true
++  validates_presence_of :name, :expires_on, :if => lambda {|token| token.action == 'pat'}
++  validates_length_of :name, :maximum => 255
++  validate :validate_expires_on_in_future, :on => :create
+ 
+   before_create :delete_previous_tokens, :generate_new_token
+ 
+   cattr_accessor :validity_time
+   self.validity_time = 1.day
+ 
++  # Plain value of a hashed token, only available on the instance that
++  # generated it
++  attr_reader :plain_value
++
+   class << self
+     attr_reader :actions
+ 
+     def add_action(name, options)
+-      options.assert_valid_keys(:max_instances, :validity_time)
++      options.assert_valid_keys(:max_instances, :validity_time, :hashed)
+       @actions ||= {}
+       @actions[name.to_s] = options
+     end
+@@ -39,17 +46,28 @@ class Token < ApplicationRecord
+   add_action :api,       max_instances: 1,  validity_time: nil
+   add_action :autologin, max_instances: 10, validity_time: Proc.new {Setting.autologin.to_i.days}
+   add_action :feeds,     max_instances: 1,  validity_time: nil
++  # Personal access tokens: not limited in number (max_instances nil skips
++  # the cleanup of previous tokens), hashed storage, per-token expiration
++  # date instead of a validity time
++  add_action :pat,       max_instances: nil, validity_time: nil, hashed: true
+   add_action :recovery,  max_instances: 1,  validity_time: Proc.new {Token.validity_time}
+   add_action :register,  max_instances: 1,  validity_time: Proc.new {Token.validity_time}
+   add_action :session,   max_instances: 10, validity_time: nil
+   add_action :twofa_backup_code, max_instances: 10, validity_time: nil
+ 
+   def generate_new_token
+-    self.value = Token.generate_token_value
++    if hashed?
++      @plain_value = Token.generate_token_value
++      self.value = Token.hash_value(@plain_value)
++    else
++      self.value = Token.generate_token_value
++    end
+   end
+ 
+   # Return true if token has expired
+   def expired?
++    return true if expires_on.present? && expires_on < Date.current
++
+     validity_time = self.class.invalid_when_created_before(action)
+     validity_time.present? && created_on < validity_time
+   end
+@@ -58,6 +76,27 @@ class Token < ApplicationRecord
+     Token.actions.has_key?(action) ? Token.actions[action][:max_instances] : 1
+   end
+ 
++  def hashed?
++    Token.hashed_action?(action)
++  end
++
++  # Records that the token was used, at most once per minute so that a
++  # request does not systematically issue a write
++  def update_last_used
++    if updated_on.nil? || updated_on < 1.minute.ago
++      update_columns(:updated_on => Time.current)
++    end
++  end
++
++  def self.hashed_action?(action)
++    action = action.to_s
++    actions.has_key?(action) && actions[action][:hashed].present?
++  end
++
++  def self.hash_value(value)
++    Digest::SHA256.hexdigest(value.to_s)
++  end
++
+   def self.invalid_when_created_before(action = nil)
+     if Token.actions.has_key?(action)
+       validity_time = Token.actions[action][:validity_time]
+@@ -89,15 +128,30 @@ class Token < ApplicationRecord
+       )
+     end
+ 
++    # Tokens carrying their own expiration date are valid through that date
++    condition = condition.or(
++      t[:expires_on].not_eq(nil).and(t[:expires_on].lt(Date.current))
++    )
++
+     Token.where(condition).delete_all
+   end
+ 
++  # Returns the token for action and key if the key resolves, the token
++  # has not passed its expiration date and its owner is an active user.
++  # A successful lookup is recorded as token usage.
++  def self.find_active_token(action, key, validity_days=nil)
++    token = find_token(action, key, validity_days)
++    return unless token
++    return if token.expires_on.present? && token.expires_on < Date.current
++    return unless token.user.active?
++
++    token.update_last_used
++    token
++  end
++
+   # Returns the active user who owns the key for the given action
+   def self.find_active_user(action, key, validity_days=nil)
+-    user = find_user(action, key, validity_days)
+-    if user && user.active?
+-      user
+-    end
++    find_active_token(action, key, validity_days)&.user
+   end
+ 
+   # Returns the user who owns the key for the given action
+@@ -115,10 +169,12 @@ class Token < ApplicationRecord
+     key = key.to_s
+     return nil unless action.present? && /\A[a-z0-9]+\z/i.match?(key)
+ 
+-    token = Token.find_by(:action => action, :value => key)
++    # Hashed tokens are looked up by the digest of the presented key
++    lookup_value = hashed_action?(action) ? hash_value(key) : key
++    token = Token.find_by(:action => action, :value => lookup_value)
+     return unless token
+     return unless token.action == action
+-    return unless ActiveSupport::SecurityUtils.secure_compare(token.value.to_s, key)
++    return unless ActiveSupport::SecurityUtils.secure_compare(token.value.to_s, lookup_value)
+     return unless token.user
+     return unless validity_days.nil? || (token.created_on > validity_days.days.ago)
+ 
+@@ -131,9 +187,18 @@ class Token < ApplicationRecord
+ 
+   private
+ 
+-  # Removes obsolete tokens (same user and action)
++  # A token carrying its own expiration date may not be created already
++  # expired
++  def validate_expires_on_in_future
++    if action == 'pat' && expires_on.present? && expires_on <= Date.current
++      errors.add :expires_on, :invalid
++    end
++  end
++
++  # Removes obsolete tokens (same user and action); actions registered
++  # with max_instances nil are not limited
+   def delete_previous_tokens
+-    if user
++    if user && max_instances
+       scope = Token.where(:user_id => user.id, :action => action)
+       if max_instances > 1
+         ids = scope.order(:updated_on => :desc).offset(max_instances - 1).ids
+diff --git a/app/models/user.rb b/app/models/user.rb
+index 496084ceb..2260732b5 100644
+--- a/app/models/user.rb
++++ b/app/models/user.rb
+@@ -100,6 +100,7 @@ class User < Principal
+   has_one :preference, :dependent => :destroy, :class_name => 'UserPreference'
+   has_one :atom_token, lambda {where "#{table.name}.action='feeds'"}, :class_name => 'Token'
+   has_one :api_token, lambda {where "#{table.name}.action='api'"}, :class_name => 'Token'
++  has_many :pat_tokens, lambda {where "#{table.name}.action='pat'"}, :class_name => 'Token'
+   has_many :email_addresses, :dependent => :delete_all
+   has_many :reactions, dependent: :delete_all
+   belongs_to :auth_source
+@@ -550,8 +551,11 @@ class User < Principal
+     Token.find_active_user('feeds', key)
+   end
+ 
++  # Returns the user who owns the given API key: either the legacy api
++  # token or a personal access token, legacy first so existing
++  # integrations keep their single-lookup path
+   def self.find_by_api_key(key)
+-    Token.find_active_user('api', key)
++    Token.find_active_user('api', key) || Token.find_active_user('pat', key)
+   end
+ 
+   # Makes find_by_mail case-insensitive
+diff --git a/db/migrate/20260818000001_change_tokens_value_limit.rb b/db/migrate/20260818000001_change_tokens_value_limit.rb
+new file mode 100644
+index 000000000..3a1a64133
+--- /dev/null
++++ b/db/migrate/20260818000001_change_tokens_value_limit.rb
+@@ -0,0 +1,11 @@
++class ChangeTokensValueLimit < ActiveRecord::Migration[7.2]
++  def up
++    change_column :tokens, :value, :string, :limit => 64, :default => "", :null => false
++  end
++
++  def down
++    # Hashed personal access token values do not fit in 40 characters
++    Token.where(:action => 'pat').delete_all
++    change_column :tokens, :value, :string, :limit => 40, :default => "", :null => false
++  end
++end
+diff --git a/db/migrate/20260818000002_add_tokens_name_and_expires_on.rb b/db/migrate/20260818000002_add_tokens_name_and_expires_on.rb
+new file mode 100644
+index 000000000..5b92be8e4
+--- /dev/null
++++ b/db/migrate/20260818000002_add_tokens_name_and_expires_on.rb
+@@ -0,0 +1,8 @@
++class AddTokensNameAndExpiresOn < ActiveRecord::Migration[7.2]
++  def change
++    change_table :tokens, :bulk => true do |t|
++      t.string :name, :limit => 255
++      t.date :expires_on
++    end
++  end
++end
+diff --git a/test/unit/token_test.rb b/test/unit/token_test.rb
+index d40b3a2a1..3aebc2685 100644
+--- a/test/unit/token_test.rb
++++ b/test/unit/token_test.rb
+@@ -137,4 +137,120 @@ class TokenTest < ActiveSupport::TestCase
+     token = Token.create!(:user_id => 999, :action => 'api', :created_on => 2.days.ago)
+     assert_nil Token.find_token('api', token.value, 1)
+   end
++
++  def test_create_pat_should_store_digest_and_expose_plain_value_once
++    token = generate_pat
++    assert_equal 40, token.plain_value.length
++    assert_equal 64, token.value.length
++    assert_equal Token.hash_value(token.plain_value), token.value
++    assert_nil Token.find(token.id).plain_value
++  end
++
++  def test_create_pat_should_require_name_and_expires_on
++    token = Token.new(:user_id => 1, :action => 'pat')
++    assert !token.save
++    assert token.errors[:name].any?
+
+exec
+/bin/zsh -lc "grep -R \"def api_request?\\|def api_key_from_request\\|accept_api_auth\" -n app/controllers lib | head -100; nl -ba app/controllers/application_controller.rb | sed -n '620,760p'; grep -n \"accept_api_auth\" app/controllers/users_controller.rb app/controllers/news_controller.rb; grep -R \"User.current = nil\" -n test/integration/api_test | head -30; grep -R \"test_api_should_accept.*personal\\|plain_value\" -n test | head -100" in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 49ms:
+test/unit/token_test.rb:141:  def test_create_pat_should_store_digest_and_expose_plain_value_once
+test/unit/token_test.rb:143:    assert_equal 40, token.plain_value.length
+test/unit/token_test.rb:145:    assert_equal Token.hash_value(token.plain_value), token.value
+test/unit/token_test.rb:146:    assert_nil Token.find(token.id).plain_value
+test/unit/token_test.rb:186:  def test_find_token_should_find_pat_by_plain_value
+test/unit/token_test.rb:188:    assert_equal token, Token.find_token('pat', token.plain_value)
+test/unit/token_test.rb:200:    assert_equal token, Token.find_active_token('pat', token.plain_value)
+test/unit/token_test.rb:204:    assert_nil Token.find_active_token('pat', token.plain_value)
+test/unit/token_test.rb:209:    assert_equal token, Token.find_active_token('pat', token.plain_value)
+test/unit/token_test.rb:218:    assert_nil Token.find_active_token('pat', token.plain_value)
+test/unit/token_test.rb:226:    Token.find_active_token('pat', token.plain_value)
+test/unit/token_test.rb:230:    Token.find_active_token('pat', token.plain_value)
+test/unit/user_test.rb:912:    assert_equal user, User.find_by_api_key(token.plain_value)
+test/unit/user_test.rb:921:    assert_nil User.find_by_api_key(token.plain_value)
+test/unit/user_test.rb:930:    assert_nil User.find_by_api_key(token.plain_value)
+test/integration/api_test/disabled_rest_api_test.rb:72:    get "/news.xml?key=#{@token.plain_value}"
+test/integration/api_test/disabled_rest_api_test.rb:75:    get "/news.json?key=#{@token.plain_value}"
+test/integration/api_test/authentication_test.rb:165:  def test_api_should_accept_http_basic_auth_using_personal_access_token
+test/integration/api_test/authentication_test.rb:168:    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+test/integration/api_test/authentication_test.rb:172:  def test_api_should_accept_auth_using_personal_access_token_as_parameter
+test/integration/api_test/authentication_test.rb:175:    get "/users/current.xml?key=#{token.plain_value}"
+test/integration/api_test/authentication_test.rb:179:  def test_api_should_accept_auth_using_personal_access_token_as_request_header
+test/integration/api_test/authentication_test.rb:182:    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+test/integration/api_test/authentication_test.rb:191:    get '/users/current.xml', :headers => {'X-Redmine-API-Key' => token.plain_value.to_s}
+test/integration/api_test/authentication_test.rb:199:    key = token.plain_value
+test/integration/api_test/authentication_test.rb:213:  def test_api_should_accept_personal_access_token_when_twofa_is_active
+test/integration/api_test/authentication_test.rb:220:    get '/users/current.xml', :headers => credentials(token.plain_value, 'X')
+test/integration/api_test/authentication_test.rb:227:  def test_api_should_accept_switch_user_header_with_admin_personal_access_token
+test/integration/api_test/authentication_test.rb:231:    get '/users/current', :headers => {'X-Redmine-API-Key' => token.plain_value, 'X-Redmine-Switch-User' => su.login}
+
+exec
+/bin/zsh -lc 'export PATH="/opt/homebrew/opt/ruby@3.4/bin:$PATH" XDG_CACHE_HOME=/tmp/redmine-rubocop-cache; bundle exec rubocop --cache false app/controllers/application_controller.rb test/integration/api_test/authentication_test.rb test/integration/api_test/disabled_rest_api_test.rb' in /Users/ikardanov/Desktop/taxd/redmine
+ succeeded in 1143ms:
+Inspecting 3 files
+...
+
+3 files inspected, no offenses detected
+
+Tip: Based on detected gems, the following RuboCop extension libraries might be helpful:
+  * rubocop-capybara (https://rubygems.org/gems/rubocop-capybara)
+  * rubocop-minitest (https://rubygems.org/gems/rubocop-minitest)
+
+You can opt out of this message by adding the following to your config (see https://docs.rubocop.org/rubocop/extensions.html#extension-suggestions for more options):
+  AllCops:
+    SuggestExtensions: false
+
+codex
+The changes add accurate authentication comments and focused PAT integration coverage without altering runtime behavior. No actionable defects were found.
+The changes add accurate authentication comments and focused PAT integration coverage without altering runtime behavior. No actionable defects were found.
+CODEX_EXIT=0
